@@ -16,8 +16,10 @@ export const CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024
 const OVERHEAD = 1.15
 /** Bytes per piece the panel reads (base64 makes it 800 KiB: under Orca's 1 MiB answer). */
 export const PIECE = 600 * 1024
-/** A download that has not finished in this time is given up. */
-const DOWNLOAD_MS = 5 * 60_000
+/** A download that gets no bytes for this long is given up (a slow line still gets there). */
+const IDLE_MS = 30_000
+/** And one that has not finished in this time, whatever its speed. */
+export const DOWNLOAD_MS = 20 * 60_000
 
 export type Variant = { url: string; bitrate: number }
 
@@ -129,15 +131,29 @@ export function createVideoCache(o: CacheOptions = {}) {
       return { name, size: have.size }
     }
     let response: Response
+    // Stopped after IDLE_MS with no byte (the timer starts again at each piece), or at DOWNLOAD_MS.
+    const stop = new AbortController()
+    let idle = setTimeout(() => stop.abort(), IDLE_MS)
+    const alive = () => {
+      clearTimeout(idle)
+      idle = setTimeout(() => stop.abort(), IDLE_MS)
+    }
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(DOWNLOAD_MS)])
     try {
       // Public files: no cookie, no X header, and no redirect to anywhere else.
-      response = await doFetch(url, { redirect: 'error', signal: AbortSignal.timeout(DOWNLOAD_MS), headers: { accept: 'video/mp4,*/*', ...(o.userAgent ? { 'user-agent': o.userAgent } : {}) } })
+      response = await doFetch(url, { redirect: 'error', signal, headers: { accept: 'video/mp4,*/*', ...(o.userAgent ? { 'user-agent': o.userAgent } : {}) } })
     } catch {
+      clearTimeout(idle)
       throw fail('unavailable', 'The video did not load. Check the connection.')
     }
-    if (!response.ok || !response.body) throw fail('action_failed', `The video did not load (${response.status}).`)
+    alive()
+    if (!response.ok || !response.body) {
+      clearTimeout(idle)
+      throw fail('action_failed', `The video did not load (${response.status}).`)
+    }
     const total = Number(response.headers.get('content-length') ?? 0)
     if (total > maxFile) {
+      clearTimeout(idle)
       await response.body.cancel().catch(() => undefined)
       throw fail('too_large', 'Too big to play here.')
     }
@@ -155,6 +171,7 @@ export function createVideoCache(o: CacheOptions = {}) {
           throw fail('unavailable', 'The video stopped loading. Try again.')
         }
         if (chunk.done) break
+        alive()
         loaded += chunk.value.length
         if (loaded > maxFile) {
           await reader.cancel().catch(() => undefined)
@@ -166,6 +183,7 @@ export function createVideoCache(o: CacheOptions = {}) {
       if (!loaded || (total && loaded !== total)) throw fail('unavailable', 'The video stopped loading. Try again.')
       ok = true
     } finally {
+      clearTimeout(idle)
       await file.close().catch(() => undefined)
       if (!ok) await rm(part, { force: true }).catch(() => undefined)
     }

@@ -239,7 +239,7 @@ function avatar(a, size = 'md') {
 const RATES = [1, 1.5, 2]
 /** Loaded videos kept for an instant replay after their player went, and their total size cap. */
 const SPARE_BLOBS = 4
-const SPARE_BYTES = 150 * 1024 * 1024
+const SPARE_BYTES = 200 * 1024 * 1024
 /** A GIF must stay in view this long before it loads (posts scrolled past quickly load nothing). */
 const GIF_DWELL_MS = 300
 
@@ -293,7 +293,7 @@ function loadVideo(v) {
     load = { loaded: 0, total: 0, got: 0, pieces: 0, promise: null }
     const l = load
     l.promise = (async () => {
-      const meta = await request('video.fetch', { key: v.key, url: v.url }, { timeoutMs: 330_000 })
+      const meta = await request('video.fetch', { key: v.key, url: v.url }, { timeoutMs: 21 * 60_000 })
       l.loaded = l.total = meta.size
       l.pieces = meta.pieces
       const parts = []

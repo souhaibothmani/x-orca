@@ -10,7 +10,7 @@ import { PIECE, createVideoCache, fileName, isVideoKey, isVideoUrl, pickVariant 
 const V = 'https://video.twimg.com/ext_tw_video/7301/pu/vid/avc1/'
 const mp4 = (bitrate, size) => ({ content_type: 'video/mp4', bitrate, url: `${V}${size}/clip.mp4?tag=12` })
 
-test('variant: MP4 only, the highest at or under 1.2 Mbps, else the lowest; never the m3u8', () => {
+test('variant: MP4 only, the best that fits 200 MB for its length, else the lowest; never the m3u8', () => {
   const hls = { content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/ext_tw_video/7301/pu/pl/clip.m3u8' }
   // The best that fits 200 MB for its length: 1080p for a normal clip, a lower one for a long video.
   const all = [hls, mp4(10368000, '1920x1080'), mp4(2176000, '1280x720'), mp4(832000, '640x360')]

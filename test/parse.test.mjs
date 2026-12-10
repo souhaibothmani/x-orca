@@ -78,7 +78,7 @@ test('a repost: the original post, with who reposted it; the key stays the repos
   assert.equal(p.media[0].kind, 'video')
   assert.equal(p.media[0].durationMs, 42500)
   assert.equal(p.media[0].thumb, 'https://pbs.twimg.com/amplify_video_thumb/7101/img/FakeVideoThumb?format=jpg&name=small')
-  // The MP4 at or under 1.2 Mbps, never the m3u8 stream; keyed by media id and bitrate.
+  // The best MP4 (here 720p, the fixture's best), never the m3u8 stream; keyed by media id and bitrate.
   assert.deepEqual(p.media[0].video, { key: '7101-2176000', url: 'https://video.twimg.com/amplify_video/7101/vid/avc1/1280x720/fake720.mp4?tag=14' })
   assert.equal(p.likeCount, 210)
 })
