@@ -104,10 +104,10 @@ To lower the risk of a block, the plugin asks X for as little as it can:
   near the view.
 - Videos come from `video.twimg.com` (X's public video server, no cookie and no X header sent),
   only on a click (GIFs: after a moment in view). X streams its videos (HLS); the plugin takes the
-  plain MP4 that X also lists, the best one (1080p when X has it) whose size for the video's length
+  plain MP4 that X also lists, the best one up to 720p whose size for the video's length
   fits 200 MB, or the smallest when none fits. They are kept on disk in the OS's
   cache folder (macOS `~/Library/Caches/x-orca/videos`, Linux `~/.cache/x-orca/videos`), at most
-  2 GB, the least recently played deleted first, and any video not played for 12 hours (checked
+  5 GB, the least recently played deleted first, and any video not played for 12 hours (checked
   at start, after each download and every hour), so a second play reads nothing from X.
 
 ## Update (keeps your account)

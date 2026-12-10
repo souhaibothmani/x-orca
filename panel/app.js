@@ -238,8 +238,11 @@ function avatar(a, size = 'md') {
 /** Playback speeds, in turn. */
 const RATES = [1, 1.5, 2]
 /** Loaded videos kept for an instant replay after their player went, and their total size cap. */
-const SPARE_BLOBS = 4
-const SPARE_BYTES = 200 * 1024 * 1024
+const SPARE_BLOBS = 12
+const SPARE_BYTES = 300 * 1024 * 1024
+/** Orca lets a panel send 120 messages per 10 s (PANEL_MESSAGE_RATE_LIMIT): pieces are read at
+ *  most this often, so a video leaves room for the feed's own requests. */
+const PIECE_GAP_MS = 150
 /** A GIF must stay in view this long before it loads (posts scrolled past quickly load nothing). */
 const GIF_DWELL_MS = 300
 
@@ -312,8 +315,21 @@ function loadVideo(v) {
       l.loaded = l.total = meta.size
       l.pieces = meta.pieces
       const parts = []
+      let last = 0
       for (let i = 0; i < meta.pieces; i++) {
-        parts.push(bytesOf((await request('video.piece', { name: meta.name, index: i })).data))
+        const wait = last + PIECE_GAP_MS - Date.now()
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+        // Over Orca's message limit anyway (other requests at the same time): wait and ask again.
+        for (let tries = 0; ; tries++) {
+          last = Date.now()
+          try {
+            parts.push(bytesOf((await request('video.piece', { name: meta.name, index: i })).data))
+            break
+          } catch (e) {
+            if (e?.code !== 'rate_limited' || tries >= 10) throw e
+            await new Promise((r) => setTimeout(r, 2000))
+          }
+        }
         l.got = i + 1
         showProgress(v.key)
       }
@@ -516,6 +532,8 @@ function startPlayer(slot, post, m, cell) {
     (e) => {
       if (players.get(slot) !== p) return
       p.tooBig = e?.code === 'too_large'
+      // The reason, for `orca plugin logs` and the console.
+      console.warn('x-orca video:', e?.code ?? '', e?.message ?? e)
       playerError(p, p.tooBig ? 'Too big to play here' : 'Cannot play')
     }
   )

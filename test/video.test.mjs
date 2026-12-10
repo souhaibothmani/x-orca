@@ -10,14 +10,14 @@ import { PIECE, createVideoCache, fileName, isVideoKey, isVideoUrl, pickVariant 
 const V = 'https://video.twimg.com/ext_tw_video/7301/pu/vid/avc1/'
 const mp4 = (bitrate, size) => ({ content_type: 'video/mp4', bitrate, url: `${V}${size}/clip.mp4?tag=12` })
 
-test('variant: MP4 only, the best that fits 200 MB for its length, else the lowest; never the m3u8', () => {
+test('variant: MP4 only, the best up to 720p that fits 200 MB for its length, else the lowest; never the m3u8', () => {
   const hls = { content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/ext_tw_video/7301/pu/pl/clip.m3u8' }
-  // The best that fits 200 MB for its length: 1080p for a normal clip, a lower one for a long video.
+  // The best up to 720p that fits 200 MB for its length: 720p for a normal clip, never 1080p, a lower one for a long video.
   const all = [hls, mp4(10368000, '1920x1080'), mp4(2176000, '1280x720'), mp4(832000, '640x360')]
-  assert.equal(pickVariant(all, 50_000).bitrate, 10368000)
-  assert.equal(pickVariant(all).bitrate, 10368000, 'no length: the best')
-  assert.equal(pickVariant(all, 20 * 60_000).bitrate, 832000, '20 min: 1080p and 720p are too big')
-  assert.equal(pickVariant([mp4(10368000, '1920x1080')], 60 * 60_000).bitrate, 10368000, 'none fits: the smallest')
+  assert.equal(pickVariant(all, 50_000).bitrate, 2176000)
+  assert.equal(pickVariant(all).bitrate, 2176000, 'no length: the best up to 720p')
+  assert.equal(pickVariant(all, 20 * 60_000).bitrate, 832000, '20 min: 720p is too big')
+  assert.equal(pickVariant([mp4(10368000, '1920x1080')], 60_000).bitrate, 10368000, 'only 1080p: the smallest there is')
   assert.equal(pickVariant([{ content_type: 'video/mp4', bitrate: 0, url: 'https://video.twimg.com/tweet_video/G1.mp4' }]).bitrate, 0)
   assert.equal(pickVariant([hls]), null)
   assert.equal(pickVariant([{ content_type: 'video/mp4', bitrate: 1, url: 'https://evil.example/clip.mp4' }]), null)
