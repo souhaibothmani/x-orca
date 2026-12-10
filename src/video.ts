@@ -158,7 +158,14 @@ export function createVideoCache(o: CacheOptions = {}) {
       throw fail('too_large', 'Too big to play here.')
     }
     const part = `${path}.${process.pid}.${Date.now().toString(36)}.part`
-    const file = await open(part, 'w', 0o600)
+    let file: Awaited<ReturnType<typeof open>>
+    try {
+      file = await open(part, 'w', 0o600)
+    } catch {
+      clearTimeout(idle)
+      await response.body.cancel().catch(() => undefined)
+      throw fail('action_failed', 'The video cannot be saved (is the disk full?).')
+    }
     let loaded = 0
     let ok = false
     try {

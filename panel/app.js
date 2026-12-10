@@ -293,7 +293,22 @@ function loadVideo(v) {
     load = { loaded: 0, total: 0, got: 0, pieces: 0, promise: null }
     const l = load
     l.promise = (async () => {
-      const meta = await request('video.fetch', { key: v.key, url: v.url }, { timeoutMs: 21 * 60_000 })
+      // Orca ends a panel request at 120 s; a 1080p video can take longer. The worker keeps
+      // downloading, and asking again joins its download: so ask again until it is done (or 21
+      // minutes, the worker's own limit).
+      const until = Date.now() + 21 * 60_000
+      let meta
+      for (;;) {
+        try {
+          meta = await request('video.fetch', { key: v.key, url: v.url }, { timeoutMs: 110_000 })
+          break
+        } catch (e) {
+          // Orca's own words for a request that ran out of time (the code is not documented).
+          const late = e?.code === 'timeout' || e?.code === 'deadline_exceeded' || /time[sd]? ?out/i.test(String(e?.message ?? ''))
+          if (!late || Date.now() > until) throw e
+          await new Promise((r) => setTimeout(r, 1000))
+        }
+      }
       l.loaded = l.total = meta.size
       l.pieces = meta.pieces
       const parts = []
