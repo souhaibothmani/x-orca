@@ -83,7 +83,9 @@ const emptyFeed = () => ({ posts: [], hasMore: false, newCount: 0, loadedAt: 0, 
 
 const S = {
   auth: null,
-  setup: { busy: false, error: null },
+  /** busy: Connect (paste) is checking; opening: Log in with X asked, no browser named yet;
+   *  other: the "Other ways" part is open. A login under way is S.auth.login (the browser's name). */
+  setup: { busy: false, error: null, opening: null, other: false },
   feeds: { foryou: emptyFeed(), following: emptyFeed() },
   /** The open post: its id, what came, and the loads. */
   detail: null,
@@ -233,7 +235,7 @@ async function loadAuth() {
   try {
     S.auth = await request('auth.status')
   } catch (e) {
-    S.auth = { connected: false, me: null, canStore: true, stopped: null, pausedUntil: null }
+    S.auth = { connected: false, me: null, canStore: true, stopped: null, pausedUntil: null, login: null }
     S.setup.error = why(e)
   }
 }
@@ -460,18 +462,18 @@ async function connect(e) {
   e.preventDefault()
   const authToken = document.getElementById('auth_token')?.value ?? ''
   const ct0 = document.getElementById('ct0')?.value ?? ''
-  S.setup = { busy: true, error: null }
+  S.setup = { ...S.setup, busy: true, error: null }
   render()
   try {
     S.auth = await request('auth.connect', { authToken, ct0 })
-    S.setup = { busy: false, error: null }
+    S.setup = { busy: false, error: null, opening: null, other: false }
     S.feeds = { foryou: emptyFeed(), following: emptyFeed() }
     keep('scroll', undefined)
     keep('detail', undefined)
     render()
     void loadFeed()
   } catch (err) {
-    S.setup = { busy: false, error: why(err) }
+    S.setup = { ...S.setup, busy: false, error: why(err) }
     render()
     // The values stay in the fields to fix them.
     const a = document.getElementById('auth_token')
@@ -479,6 +481,33 @@ async function connect(e) {
     if (a) a.value = authToken
     if (c) c.value = ct0
   }
+}
+
+/** Log in with X: the worker opens a browser on x.com and takes the login from it (login.state ends it). */
+async function startLogin() {
+  if (S.setup.opening || S.auth?.login) return
+  const ask = {}
+  S.setup = { ...S.setup, opening: ask, error: null }
+  render()
+  try {
+    const { browser } = await request('auth.login')
+    // The end (login.state) may come before this answer: then nothing waits any more.
+    if (S.setup.opening !== ask) return
+    S.setup = { ...S.setup, opening: null }
+    if (browser && S.auth && !S.auth.connected) S.auth = { ...S.auth, login: browser }
+  } catch (err) {
+    if (S.setup.opening !== ask) return
+    // No Chromium browser: the paste form opens.
+    S.setup = { ...S.setup, opening: null, error: why(err), other: S.setup.other || err?.code === 'not_found' }
+  }
+  render()
+}
+
+function cancelLogin() {
+  S.setup = { ...S.setup, opening: null }
+  if (S.auth) S.auth = { ...S.auth, login: null }
+  render()
+  request('auth.cancelLogin').catch(() => undefined)
 }
 
 async function signOut() {
@@ -502,36 +531,59 @@ function resetAll() {
 
 function setupScreen() {
   const a = S.auth
+  const noStore = a && !a.canStore
+  const waiting = a?.login || null
+  const busy = Boolean(S.setup.opening || waiting)
   return h(
     'div',
     { class: 'setup' },
     h('div', { class: 'setup-head' }, h('span', { class: 'logo' }, icon('xmark', 22)), h('h1', null, 'Connect X')),
     a?.stopped ? h('div', { class: 'callout danger', role: 'alert' }, icon('warn', 16), h('span', null, a.stopped)) : null,
     h('p', { class: 'risk' }, icon('warn', 14), h('span', null, 'Unofficial: this uses x.com’s own web API with your login cookies. X does not allow it and can lock the account, or change its site and break the plugin.')),
+    busy
+      ? h(
+          'div',
+          { class: 'login-wait', role: 'status' },
+          h('span', { class: 'spinner' }),
+          h('div', { class: 'grow' }, waiting ? [h('b', null, `Log in to X in the ${waiting} window that opened.`), h('div', { class: 'muted small' }, 'It closes by itself once you are in. X may ask for a code or a check first: finish it there.')] : 'Opening a browser…'),
+          h('button', { class: 'btn small', type: 'button', onclick: cancelLogin }, 'Cancel')
+        )
+      : h(
+          'div',
+          { class: 'login' },
+          h('button', { class: 'btn primary big', type: 'button', onclick: () => void startLogin(), disabled: noStore || S.setup.busy }, icon('xmark', 16), 'Log in with X'),
+          h('p', { class: 'muted small' }, 'A browser window opens on x.com. Log in as usual; the panel takes the login from it and closes the window. Your own browser profile is not touched.')
+        ),
+    S.setup.error && !S.setup.other ? h('div', { class: 'error', role: 'alert' }, S.setup.error) : null,
+    noStore ? h('div', { class: 'error' }, 'Orca cannot keep secrets on this computer (no system keychain): the cookies cannot be stored safely.') : null,
     h(
-      'ol',
-      { class: 'steps' },
-      h('li', null, 'Open ', h('b', null, 'x.com'), ' in your browser and sign in.'),
+      'details',
+      { class: 'other', open: S.setup.other, ontoggle: (e) => (S.setup.other = e.currentTarget.open) },
+      h('summary', null, 'Other ways: paste the cookies'),
       h(
-        'li',
-        null,
-        'Open the cookies of x.com:',
-        h('div', { class: 'how' }, h('b', null, 'Chrome, Edge, Arc: '), 'View → Developer → Developer Tools → ', h('b', null, 'Application'), ' → Storage → Cookies → https://x.com'),
-        h('div', { class: 'how' }, h('b', null, 'Safari: '), 'Develop → Show Web Inspector → ', h('b', null, 'Storage'), ' → Cookies → x.com (no Develop menu? Settings → Advanced → Show features for web developers)'),
-        h('div', { class: 'how' }, h('b', null, 'Firefox: '), 'Tools → Browser Tools → Web Developer Tools → ', h('b', null, 'Storage'), ' → Cookies → https://x.com')
+        'ol',
+        { class: 'steps' },
+        h('li', null, 'Open ', h('b', null, 'x.com'), ' in your browser and sign in.'),
+        h(
+          'li',
+          null,
+          'Open the cookies of x.com:',
+          h('div', { class: 'how' }, h('b', null, 'Chrome, Edge, Arc: '), 'View → Developer → Developer Tools → ', h('b', null, 'Application'), ' → Storage → Cookies → https://x.com'),
+          h('div', { class: 'how' }, h('b', null, 'Safari: '), 'Develop → Show Web Inspector → ', h('b', null, 'Storage'), ' → Cookies → x.com (no Develop menu? Settings → Advanced → Show features for web developers)'),
+          h('div', { class: 'how' }, h('b', null, 'Firefox: '), 'Tools → Browser Tools → Web Developer Tools → ', h('b', null, 'Storage'), ' → Cookies → https://x.com')
+        ),
+        h('li', null, 'Copy the ', h('b', null, 'Value'), ' of ', h('code', null, 'auth_token'), ' and of ', h('code', null, 'ct0'), ' into the fields below.')
       ),
-      h('li', null, 'Copy the ', h('b', null, 'Value'), ' of ', h('code', null, 'auth_token'), ' and of ', h('code', null, 'ct0'), ' into the fields below.')
-    ),
-    h(
-      'form',
-      { class: 'fields', onsubmit: connect },
-      h('label', { for: 'auth_token' }, 'auth_token'),
-      h('input', { id: 'auth_token', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'about 40 letters and digits', disabled: S.setup.busy }),
-      h('label', { for: 'ct0' }, 'ct0'),
-      h('input', { id: 'ct0', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'a longer string of letters and digits', disabled: S.setup.busy }),
-      S.setup.error ? h('div', { class: 'error', role: 'alert' }, S.setup.error) : null,
-      a && !a.canStore ? h('div', { class: 'error' }, 'Orca cannot keep secrets on this computer (no system keychain): the cookies cannot be stored safely.') : null,
-      h('button', { class: 'btn primary', type: 'submit', disabled: S.setup.busy || (a && !a.canStore) }, S.setup.busy ? 'Checking with X…' : 'Connect')
+      h(
+        'form',
+        { class: 'fields', onsubmit: connect },
+        h('label', { for: 'auth_token' }, 'auth_token'),
+        h('input', { id: 'auth_token', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'about 40 letters and digits', disabled: S.setup.busy }),
+        h('label', { for: 'ct0' }, 'ct0'),
+        h('input', { id: 'ct0', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'a longer string of letters and digits', disabled: S.setup.busy }),
+        S.setup.error && S.setup.other ? h('div', { class: 'error', role: 'alert' }, S.setup.error) : null,
+        h('button', { class: 'btn primary', type: 'submit', disabled: S.setup.busy || noStore }, S.setup.busy ? 'Checking with X…' : 'Connect')
+      )
     ),
     h('p', { class: 'muted small' }, 'The cookies are kept in Orca’s encrypted secrets on this computer and sent only to x.com. Signing out on x.com ends them; Sign out here forgets them.')
   )
@@ -929,6 +981,13 @@ function render() {
 }
 
 // ---------- start ----------
+
+// A Log in with X ended (on done, auth.changed came first).
+orca.plugin.on('login.state', ({ state, error }) => {
+  S.setup = { ...S.setup, opening: null, ...(state === 'failed' ? { error: error || 'The login failed.' } : {}) }
+  if (S.auth) S.auth = { ...S.auth, login: null }
+  render()
+})
 
 orca.plugin.on('auth.changed', (auth) => {
   const was = S.auth?.connected

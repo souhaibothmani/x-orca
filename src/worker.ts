@@ -5,10 +5,12 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { endpoints } from './endpoints.ts'
 import type { Call } from './endpoints.ts'
+import { browserLogin, clearOldProfiles, findBrowser } from './login.ts'
+import type { Browser, LoginOptions } from './login.ts'
 import { openInOrca } from './notify.ts'
 import { parseTimeline, toMe } from './parse.ts'
 import type { AuthStatus, Detail, Feed, Me, Post, Tab } from './protocol'
-import { ALREADY_CODES, createClient } from './xclient.ts'
+import { ALREADY_CODES, createClient, isCookieValue } from './xclient.ts'
 import type { Cookies, XClient, XFail } from './xclient.ts'
 
 const TOKEN_KEY = 'x.auth_token'
@@ -17,6 +19,8 @@ const ACCOUNT_KEY = 'account'
 const STOPPED_KEY = 'stopped'
 const FEED_KEY = (tab: Tab) => `feed.${tab}`
 
+/** Log in with X waits this long for the person to log in in the browser. */
+export const LOGIN_MS = 5 * 60_000
 /** "New posts" checks: at most one per tab in this time, whatever the panel asks. */
 export const CHECK_MIN_MS = 2 * 60_000
 /** A refresh (pull, or the button) of the same tab: at most one in this time. */
@@ -41,8 +45,7 @@ const MAX_REPLIES = 300
 const TABS: readonly Tab[] = ['foryou', 'following']
 const isTab = (v: unknown): v is Tab => v === 'foryou' || v === 'following'
 const isId = (v: unknown): v is string => typeof v === 'string' && /^\d{1,25}$/.test(v)
-/** A cookie value as X sets it: no spaces, quotes or separators (they would break the header). */
-export const isCookieValue = (v: string) => /^[A-Za-z0-9%_\-.]{16,512}$/.test(v)
+export { isCookieValue }
 
 type Fail = Error & { code?: string }
 function fail(code: string, message: string): Fail {
@@ -97,6 +100,14 @@ export async function deactivate(): Promise<void> {
   await stop?.()
 }
 
+/** Tests: a fake browser and login, so no real browser starts. */
+type LoginKit = { find: () => Promise<Browser | null>; login: (o: LoginOptions) => Promise<Cookies> }
+const realLogin: LoginKit = { find: () => findBrowser(), login: browserLogin }
+let loginKit: LoginKit = realLogin
+export function useLogin(fake: LoginKit | null): void {
+  loginKit = fake ?? realLogin
+}
+
 /** Tests: no pause between requests, no transaction id. */
 let testing: { gapMs: number; transactionId: (m: string, p: string) => Promise<string | null> } | null = null
 export function useTestClient(on: boolean): void {
@@ -104,6 +115,8 @@ export function useTestClient(on: boolean): void {
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
+  // A login profile left by an earlier worker (Orca stopped it mid-cleanup) is deleted.
+  void clearOldProfiles().catch(() => undefined)
   const serve = ((name: string, fn: (input: never) => unknown) =>
     orca.panels.handle(name as never, (async (input: never) => {
       try {
@@ -125,6 +138,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   const details = new Map<string, Detail & { bottom: string | null }>()
   const images = new Map<string, string>()
   const inFlight = new Map<string, Promise<unknown>>()
+  /** Log in with X under way (one at most): its browser closes on cancel, sign-out and worker stop. */
+  let login: { abort: AbortController; done: Promise<void>; browser: string } | null = null
 
   async function storedCookies(): Promise<Cookies | null> {
     try {
@@ -163,7 +178,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function status(): Promise<AuthStatus> {
     await loadAccount()
     const cookies = await storedCookies()
-    return { connected: !!cookies && !!me, me: cookies ? me : null, canStore: await canStore(), stopped: cookies ? null : stopped, pausedUntil: client.pausedUntil() }
+    return { connected: !!cookies && !!me, me: cookies ? me : null, canStore: await canStore(), stopped: cookies ? null : stopped, pausedUntil: client.pausedUntil(), login: login?.browser || null }
   }
 
   /** Signs out here (never on X): the cookies, the account and every kept post go. */
@@ -516,40 +531,141 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   serve('auth.status', () => status())
 
+  /** Asks X who these cookies are, before they are kept. A newer ask (epoch) makes this one stale. */
+  async function verify(cookies: Cookies): Promise<{ who: Me | null; started: number }> {
+    const started = ++epoch
+    candidate = cookies
+    client.reset()
+    try {
+      return { who: toMe(await client.call(endpoints.whoami())), started }
+    } finally {
+      if (started === epoch) candidate = null
+    }
+  }
+
+  /** Keeps checked cookies in Orca's secrets and the account in storage: the paste form and the login both end here. */
+  async function keepCookies(cookies: Cookies, checked: { who: Me | null; started: number }): Promise<AuthStatus> {
+    if (checked.started !== epoch) throw fail('action_failed', 'Connect was replaced by another one.')
+    if (!checked.who) throw fail('action_failed', 'X answered, but without the account. Try again in a minute.')
+    await forget(null)
+    const mine = epoch
+    await orca.secrets.set(TOKEN_KEY, cookies.authToken)
+    await orca.secrets.set(CT0_KEY, cookies.ct0)
+    // Signed out or connected again while they were written: these are not kept.
+    if (mine !== epoch) {
+      const kept = await storedCookies()
+      if (!me && kept?.authToken === cookies.authToken && kept.ct0 === cookies.ct0) {
+        await orca.secrets.delete(TOKEN_KEY).catch(() => undefined)
+        await orca.secrets.delete(CT0_KEY).catch(() => undefined)
+      }
+      throw fail('cancelled', 'Connect was replaced by another one.')
+    }
+    me = checked.who
+    meLoaded = true
+    await orca.storage.set(ACCOUNT_KEY, checked.who as never)
+    const result = await status()
+    orca.panels.post('auth.changed', result)
+    return result
+  }
+
   serve('auth.connect', async (input) => {
     const authToken = typeof input.authToken === 'string' ? input.authToken.trim() : ''
     const ct0 = typeof input.ct0 === 'string' ? input.ct0.trim() : ''
     if (!authToken || !ct0) throw fail('invalid_params', 'Paste both cookies: auth_token and ct0.')
     if (!isCookieValue(authToken) || !isCookieValue(ct0)) throw fail('invalid_params', 'That does not look like a cookie value: copy only the Value column, without spaces or quotes.')
     if (!(await canStore())) throw fail('not_permitted', 'Orca cannot keep secrets on this computer (no system keychain), so the cookies cannot be stored safely.')
-    const started = ++epoch
-    candidate = { authToken, ct0 }
-    client.reset()
-    let who: Me | null
+    // Pasted cookies win over a browser login under way: its browser closes.
+    login?.abort.abort()
+    let checked: { who: Me | null; started: number }
     try {
-      who = toMe(await client.call(endpoints.whoami()))
+      checked = await verify({ authToken, ct0 })
     } catch (error) {
-      if (started === epoch) candidate = null
       const e = error as XFail
       if (e?.kind === 'stopped') throw fail('not_permitted', 'X did not accept these cookies. Copy them again from x.com while signed in (both from the same browser).')
       throw error
     }
-    if (started !== epoch) throw fail('action_failed', 'Connect was replaced by another one.')
-    candidate = null
-    if (!who) throw fail('action_failed', 'X answered, but without the account. Try again in a minute.')
-    await forget(null)
-    await orca.secrets.set(TOKEN_KEY, authToken)
-    await orca.secrets.set(CT0_KEY, ct0)
-    me = who
-    meLoaded = true
-    await orca.storage.set(ACCOUNT_KEY, who as never)
+    const result = await keepCookies({ authToken, ct0 }, checked)
     orca.log('connected')
-    const result = await status()
-    orca.panels.post('auth.changed', result)
     return result
   })
 
+  /**
+   * Log in with X: a Chromium browser opens on X's login page (src/login.ts); the answer comes at
+   * once with the browser's name ('' when cancelled before it opened), the end as login.state.
+   */
+  serve('auth.login', async () => {
+    if (!(await canStore())) throw fail('not_permitted', 'Orca cannot keep secrets on this computer (no system keychain), so the cookies cannot be stored safely.')
+    if ((await status()).connected) throw fail('conflict', 'X is already connected. Sign out first to log in as someone else.')
+    if (login) throw fail('conflict', 'A login is already open. Finish it in the browser or cancel it first.')
+    // The place is taken before any wait, so a second request from another panel is refused.
+    const abort = new AbortController()
+    const slot = { abort, done: Promise.resolve(), browser: '' }
+    login = slot
+    const free = () => {
+      if (login === slot) login = null
+    }
+    let browser: Browser | null
+    try {
+      browser = await loginKit.find()
+    } catch (error) {
+      free()
+      throw error
+    }
+    if (!browser || abort.signal.aborted) {
+      free()
+      if (!browser) throw fail('not_found', 'No Chrome, Brave, Edge, Chromium or Arc was found, so the login cannot open. Paste the two cookies instead (below).')
+      // Cancelled before a browser opened: not an error; browser '' says nothing waits.
+      orca.panels.post('login.state', { state: 'cancelled' })
+      return { browser: '' }
+    }
+    const found = browser
+    slot.browser = found.name
+    // Every open panel shows the login under way (a panel opened later reads it from auth.status).
+    orca.panels.post('auth.changed', await status())
+    let last: { who: Me | null; started: number } | null = null
+    /** One "who am I" with the browser's cookies: true they work; false not (yet), so the login waits. */
+    const check = async (cookies: Cookies): Promise<boolean> => {
+      try {
+        last = await verify(cookies)
+        return !!last.who
+      } catch (error) {
+        if (abort.signal.aborted) throw fail('cancelled', 'The login was cancelled.')
+        const e = error as XFail
+        // Locked or suspended: no later cookie changes that.
+        if (e?.kind === 'stopped' && (e.xcode === 326 || e.xcode === 64)) throw fail('not_permitted', e.message)
+        // Not logged in all the way yet, or a network hiccup: look again.
+        if (e?.kind === 'stopped' || e?.kind === 'network') return false
+        throw fail(e?.kind === 'rate_limited' ? 'unavailable' : 'action_failed', e?.message || 'X did not answer as expected.')
+      }
+    }
+    slot.done = (async () => {
+      try {
+        const cookies = await loginKit.login({ browser: found, timeoutMs: LOGIN_MS, signal: abort.signal, check })
+        if (abort.signal.aborted || !last) throw fail('cancelled', 'The login was cancelled.')
+        await keepCookies(cookies, last)
+        orca.panels.post('login.state', { state: 'done' })
+        orca.log('connected (browser login)')
+      } catch (error) {
+        const e = error as Fail
+        // A cancel during the check fails that call: it is still a cancel, not an error.
+        const cancelled = e?.code === 'cancelled' || abort.signal.aborted
+        const text = e?.code === 'timeout' ? `${e.message} (5 minutes). Try again.` : e?.message || 'The login failed.'
+        orca.panels.post('login.state', cancelled ? { state: 'cancelled' } : { state: 'failed', error: text })
+        orca.log(`browser login ended: ${e?.code ?? 'error'}`)
+      } finally {
+        free()
+      }
+    })()
+    return { browser: found.name }
+  })
+
+  serve('auth.cancelLogin', async () => {
+    login?.abort.abort()
+    return { ok: true as const }
+  })
+
   serve('auth.signout', async () => {
+    login?.abort.abort()
     await forget(null)
     orca.log('signed out')
     const result = await status()
@@ -568,6 +684,13 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   stopWorker = async () => {
+    // The login's browser is closed and its temporary profile deleted before the worker goes
+    // (browserLogin's cleanup takes at most about 7 s).
+    const open = login
+    if (open) {
+      open.abort.abort()
+      await Promise.race([open.done, new Promise((r) => setTimeout(r, 12_000))])
+    }
     // Changes still waiting are written now: the worker is about to stop.
     const writes: Promise<void>[] = []
     for (const [tab, { timer, epoch: started }] of [...saveTimers]) {

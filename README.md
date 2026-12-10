@@ -11,8 +11,10 @@ watch: the panel never posts, replies or sends messages. The only things it chan
 
 ## What it does
 
-1. **Set-up**: paste two cookies from x.com (`auth_token` and `ct0`, see below) and Connect. The
-   plugin asks X who you are (one cheap call) before it keeps them.
+1. **Set-up**: **Log in with X** opens a browser window on x.com; you log in there as usual and
+   the plugin takes the login from it (see below). Or paste two cookies from x.com (`auth_token`
+   and `ct0`) under **Other ways**. Either way the plugin asks X who you are (one cheap call)
+   before it keeps them.
 2. **Feed** with the two tabs of x.com: **For you** and **Following** (newest first). Scroll down
    for more (pages of 20, up to 300 posts per tab: then "Open X for more"). Refresh with the
    button, or pull down past the top with the trackpad or wheel. A blue **"N new posts"** pill
@@ -33,7 +35,30 @@ watch: the panel never posts, replies or sends messages. The only things it chan
 6. **Account**: your picture at the top left: open your profile on X, or **Sign out** (forgets the
    cookies and every kept post on this computer; it does not sign you out of x.com).
 
-## Set up: the two cookies
+## Set up: Log in with X
+
+**Log in with X** (the set-up screen) does this:
+
+1. The worker looks for Google Chrome, Brave, Microsoft Edge, Chromium or Arc in `/Applications`
+   (then `~/Applications`), in that order. None found: the panel says so and opens the paste form.
+2. It starts that browser on a **new, empty, temporary profile** (a folder only you can read,
+   `0700`), with its DevTools port on `127.0.0.1` only, at `https://x.com/i/flow/login`. Your normal
+   browser profile is not touched, and you are not logged in there by this.
+3. You log in as usual (password, Google, Apple, a code). In a fresh profile X often asks for a
+   **captcha or an "unusual login" check**: that is normal, finish it in that window.
+4. The worker looks only at x.com tabs, and asks the browser only for the cookies a request to
+   `https://x.com/` would carry. Once `auth_token` is there it waits a moment (X replaces the guest
+   `ct0` just after a login), reads `auth_token` and `ct0`, and asks X who you are with them. A pair
+   X refuses is not asked about again until it changes.
+5. The browser is closed and the temporary profile deleted: after the login, on **Cancel**, when you
+   close the window, after 5 minutes without a login, and when Orca stops the plugin. A profile left
+   behind (Orca killed mid-cleanup) is deleted at the next start. One login at a time.
+
+The cookies then go the same way as pasted ones (below). The plugin never logs them.
+
+## Set up: Other ways (paste the two cookies)
+
+Under **Other ways: paste the cookies** (folded; it opens by itself when no browser is found):
 
 1. Open **x.com** in your browser and sign in.
 2. Open the site's cookies:
@@ -126,6 +151,9 @@ public app page, read once an hour; when that breaks, update that library the sa
 - `src/worker.ts`: the plugin's worker, the only part that talks to X. It answers the panel's
   requests (Orca caps a request at 66,560 bytes, an answer at 1 MiB, an event at 256 KiB: answers
   stay under 900 KB, pictures over 700 KB come in X's smaller size).
+- `src/login.ts`: Log in with X: finds a Chromium browser, runs it on a temporary profile and reads
+  x.com's two cookies over the DevTools protocol (Node's own WebSocket, no dependency). Adapted from
+  slack-orca's `src/session.ts`.
 - `src/xclient.ts`: the one door to X: the headers x.com sends, one request at a time, the
   transaction id, and X's refusals as clear errors (stop, wait, or "X changed its site").
 - `src/endpoints.ts`: every X address; query ids and flags from rettiwt-api, `OVERRIDES` on top.

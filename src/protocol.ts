@@ -82,6 +82,8 @@ export type AuthStatus = {
   stopped: string | null
   /** X asked to slow down until then (epoch ms), else null. */
   pausedUntil: number | null
+  /** The browser of a Log in with X under way (e.g. "Google Chrome"), else null. */
+  login: string | null
 }
 
 export type Feed = {
@@ -107,6 +109,10 @@ export type Detail = {
 export type Requests = {
   'auth.status': { input: Record<string, never>; output: AuthStatus }
   'auth.connect': { input: { authToken: string; ct0: string }; output: AuthStatus }
+  /** Opens a browser on X's login page; the answer names it ('' when cancelled first), the end comes as login.state. */
+  'auth.login': { input: Record<string, never>; output: { browser: string } }
+  /** Stops a login under way (its browser closes). */
+  'auth.cancelLogin': { input: Record<string, never>; output: { ok: true } }
   'auth.signout': { input: Record<string, never>; output: AuthStatus }
   'feed.get': { input: { tab: Tab; fresh?: boolean }; output: Feed }
   'feed.more': { input: { tab: Tab }; output: { posts: Post[]; hasMore: boolean } }
@@ -124,4 +130,6 @@ export type Requests = {
 /** Worker → panel events. */
 export type Events = {
   'auth.changed': AuthStatus
+  /** A Log in with X ended: `done` (auth.changed came first), `failed` with why, or `cancelled`. */
+  'login.state': { state: 'done' | 'failed' | 'cancelled'; error?: string }
 }

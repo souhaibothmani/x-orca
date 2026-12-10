@@ -1006,3 +1006,70 @@ img {
   color: color-mix(in srgb, var(--danger) 75%, var(--fg));
   font-size: 12.5px;
 }
+
+/* ---------- set-up: Log in with X, then Other ways ---------- */
+
+.login {
+  margin: 0 0 12px;
+}
+
+.btn.big {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  font-size: 14.5px;
+}
+
+.login .muted {
+  margin: 8px 2px 0;
+}
+
+.login-wait {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--soft);
+}
+
+.login-wait .spinner {
+  flex: none;
+}
+
+.login-wait .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.login-wait .muted {
+  margin-top: 3px;
+}
+
+.setup > .error {
+  margin: 0 0 12px;
+}
+
+details.other {
+  margin: 4px 0 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+details.other > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 10px;
+  list-style-position: inside;
+}
+
+details.other > summary:hover {
+  color: var(--fg);
+}

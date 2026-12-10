@@ -3,6 +3,8 @@
 // invented; pictures are drawn here as SVG, nothing is fetched.
 //   #setup    not connected          #expired  X refused the cookies
 //   #light    Orca's light theme     #slow     X asked to slow down
+//   #nobrowser  Log in with X finds no Chromium browser
+// Log in with X waits until the check calls window.__finishLogin() (or __failLogin(text)).
 const hash = location.hash
 const light = hash.includes('light')
 const root = document.documentElement
@@ -72,9 +74,11 @@ const state = {
   connected: !hash.includes('setup') && !hash.includes('expired'),
   stopped: hash.includes('expired') ? 'X no longer accepts these cookies (signed out, or they expired). Copy new ones from x.com.' : null,
   pausedUntil: hash.includes('slow') ? now + 9 * MIN : null,
+  // Kept across a reload, as the worker keeps it across a panel switch.
+  login: sessionStorage.getItem('mock.login'),
   feeds: { foryou: { posts: foryou.slice(), more: 2, pending: [post(P.city, 0.2, [T('Fresh from the office: the walkway opens early.')])] }, following: { posts: following.slice(), more: 1, pending: [] } }
 }
-const auth = () => ({ connected: state.connected, me: state.connected ? P.me : null, canStore: true, stopped: state.connected ? null : state.stopped, pausedUntil: state.pausedUntil })
+const auth = () => ({ connected: state.connected, me: state.connected ? P.me : null, canStore: true, stopped: state.connected ? null : state.stopped, pausedUntil: state.pausedUntil, login: state.login })
 const fail = (code, message) => Object.assign(new Error(message), { code })
 const allPosts = () => [...state.feeds.foryou.posts, ...state.feeds.following.posts, quoted]
 const find = (id) => allPosts().find((p) => p.id === id)
@@ -109,6 +113,19 @@ const answers = {
     state.connected = true
     state.stopped = null
     return auth()
+  },
+  'auth.login': () => {
+    if (hash.includes('nobrowser')) throw fail('not_found', 'No Chrome, Brave, Edge, Chromium or Arc was found, so the login cannot open. Paste the two cookies instead (below).')
+    if (state.login) throw fail('conflict', 'A login is already open. Finish it in the browser or cancel it first.')
+    state.login = 'Google Chrome'
+    sessionStorage.setItem('mock.login', state.login)
+    return { browser: state.login }
+  },
+  'auth.cancelLogin': () => {
+    if (state.login) setTimeout(() => window.__emit('login.state', { state: 'cancelled' }), 10)
+    state.login = null
+    sessionStorage.removeItem('mock.login')
+    return { ok: true }
   },
   'auth.signout': () => ((state.connected = false), auth()),
   'feed.get': ({ tab, fresh }) => {
@@ -174,3 +191,17 @@ window.orca = {
   shell: { openExternal: async (url) => ((window.__opened = (window.__opened || []).concat([url])), { opened: true }) }
 }
 window.__emit = (e, payload) => (handlers[e] || []).forEach((fn) => fn(payload))
+/** The person finished logging in in the browser: the worker posts auth.changed, then login.state. */
+window.__finishLogin = () => {
+  state.login = null
+  sessionStorage.removeItem('mock.login')
+  state.connected = true
+  state.stopped = null
+  window.__emit('auth.changed', auth())
+  window.__emit('login.state', { state: 'done' })
+}
+window.__failLogin = (error) => {
+  state.login = null
+  sessionStorage.removeItem('mock.login')
+  window.__emit('login.state', { state: 'failed', error })
+}

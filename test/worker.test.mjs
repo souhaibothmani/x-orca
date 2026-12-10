@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { beforeEach, test } from 'node:test'
-import activate, { CHECK_MIN_MS, cut, deactivate, isCookieValue, useTestClient } from '../src/worker.ts'
+import activate, { CHECK_MIN_MS, LOGIN_MS, cut, deactivate, isCookieValue, useLogin, useTestClient } from '../src/worker.ts'
 import { endpoints, toCall } from '../src/endpoints.ts'
 
 useTestClient(true)
@@ -367,4 +367,149 @@ test('endpoints: query ids from the library, overrides by operation name', () =>
   assert.ok(!('cursor' in JSON.parse(d.params.variables)))
   const g = toCall({ method: 'get', url: 'https://x.com/i/api/graphql/OLD/Thing', params: { variables: '{}', features: { a: true }, skip: undefined } })
   assert.deepEqual(g.params, { variables: '{}', features: '{"a":true}' })
+})
+
+// ---------- Log in with X (the browser is faked: src/login.ts has its own tests) ----------
+
+const CHROME = { name: 'Google Chrome', path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }
+const until = async (cond) => {
+  for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5))
+  assert.ok(cond(), 'waited too long')
+}
+const loginEnd = (o) => o.posts.filter((p) => p.event === 'login.state').map((p) => p.payload)
+/** A login that waits for `go()`, then runs `steps(o)` the way browserLogin would (check, then the cookies). */
+function fakeLogin(steps) {
+  const seen = []
+  let go
+  const ready = new Promise((r) => (go = r))
+  useLogin({
+    find: async () => CHROME,
+    login: async (o) => {
+      seen.push(o)
+      await Promise.race([ready, new Promise((_, reject) => o.signal.addEventListener('abort', () => reject(Object.assign(new Error('The login was cancelled.'), { code: 'cancelled' }))))])
+      return steps(o)
+    }
+  })
+  return { seen, go: () => go() }
+}
+
+test('login: the browser\'s cookies are checked with X (not yet, then yes), kept like pasted ones, the feed can load', async () => {
+  const o = fakeOrca()
+  const f = fakeLogin(async (l) => {
+    // Before X swapped ct0: refused, the login keeps waiting.
+    assert.equal(await l.check({ authToken: TOKEN, ct0: 'guest0guest0guest0guest0guest0gu' }), false)
+    assert.equal(await l.check({ authToken: TOKEN, ct0: CT0 }), true)
+    return { authToken: TOKEN, ct0: CT0 }
+  })
+  try {
+    assert.deepEqual(await o.ask('auth.login'), { browser: 'Google Chrome' })
+    assert.equal(f.seen[0].timeoutMs, LOGIN_MS)
+    assert.equal(f.seen[0].browser, CHROME)
+    assert.equal((await o.ask('auth.status')).login, 'Google Chrome', 'a panel opened now sees the login under way')
+    assert.ok(o.posts.some((p) => p.event === 'auth.changed' && p.payload.login === 'Google Chrome'))
+    await assert.rejects(o.ask('auth.login'), { code: 'conflict' })
+    f.go()
+    await until(() => loginEnd(o).length)
+    assert.deepEqual(loginEnd(o), [{ state: 'done' }])
+    assert.equal(o.secrets.get('x.auth_token'), TOKEN)
+    assert.equal(o.secrets.get('x.ct0'), CT0)
+    const st = await o.ask('auth.status')
+    assert.equal(st.connected, true)
+    assert.equal(st.login, null)
+    assert.equal(st.me.handle, 'maraquell_dev')
+    assert.ok(![...o.storage.values()].some((v) => JSON.stringify(v).includes(TOKEN) || JSON.stringify(v).includes(CT0)), 'no cookie in plain storage')
+    assert.ok(!o.logs.join('\n').includes(TOKEN) && !o.logs.join('\n').includes(CT0) && !o.logs.join('\n').includes('guest0'), 'no cookie in the log')
+    assert.equal((await o.ask('feed.get', { tab: 'foryou' })).posts.length > 0, true)
+    await assert.rejects(o.ask('auth.login'), (e) => e.code === 'conflict' && /already connected/.test(e.message))
+  } finally {
+    useLogin(null)
+  }
+})
+
+test('login: no browser, no keychain, a cancel, a timeout, a locked account', async () => {
+  try {
+    useLogin({ find: async () => null, login: async () => assert.fail('no browser, no login') })
+    const o = fakeOrca()
+    await assert.rejects(o.ask('auth.login'), (e) => e.code === 'not_found' && /No Chrome/.test(e.message))
+    assert.equal((await o.ask('auth.status')).login, null)
+    const plain = fakeOrca({ keyring: false })
+    await assert.rejects(plain.ask('auth.login'), (e) => e.code === 'not_permitted' && /keychain/.test(e.message))
+
+    // Cancel: the browser closes, and it is no error.
+    fakeLogin(async () => assert.fail('cancelled'))
+    const c = fakeOrca()
+    await c.ask('auth.login')
+    await c.ask('auth.cancelLogin')
+    await until(() => loginEnd(c).length)
+    assert.deepEqual(loginEnd(c), [{ state: 'cancelled' }])
+    assert.equal(c.secrets.size, 0)
+
+    // Time is up: failed, with the 5 minutes said.
+    const t = fakeLogin(async () => {
+      throw Object.assign(new Error('No login within the time allowed.'), { code: 'timeout' })
+    })
+    const tt = fakeOrca()
+    await tt.ask('auth.login')
+    t.go()
+    await until(() => loginEnd(tt).length)
+    assert.equal(loginEnd(tt)[0].state, 'failed')
+    assert.match(loginEnd(tt)[0].error, /5 minutes/)
+
+    // A locked account ends the login at once, with X's reason.
+    x.next.verify_credentials = { status: 403, body: { errors: [{ code: 326, message: 'To protect our users from spam...' }] } }
+    const l = fakeLogin(async (lo) => {
+      await lo.check({ authToken: TOKEN, ct0: CT0 })
+      return { authToken: TOKEN, ct0: CT0 }
+    })
+    const lk = fakeOrca()
+    await lk.ask('auth.login')
+    l.go()
+    await until(() => loginEnd(lk).length)
+    assert.equal(loginEnd(lk)[0].state, 'failed')
+    assert.match(loginEnd(lk)[0].error, /locked or suspended/)
+    assert.equal(lk.secrets.size, 0)
+  } finally {
+    useLogin(null)
+  }
+})
+
+test('login: pasted cookies or a sign-out close the login under way', async () => {
+  try {
+    fakeLogin(async () => assert.fail('cancelled'))
+    const o = fakeOrca()
+    await o.ask('auth.login')
+    const st = await o.ask('auth.connect', { authToken: TOKEN, ct0: CT0 })
+    assert.equal(st.connected, true)
+    await until(() => loginEnd(o).length)
+    assert.deepEqual(loginEnd(o), [{ state: 'cancelled' }])
+    assert.equal(o.secrets.get('x.auth_token'), TOKEN)
+
+    fakeLogin(async () => assert.fail('cancelled'))
+    const s = fakeOrca()
+    await s.ask('auth.login')
+    await s.ask('auth.signout')
+    await until(() => loginEnd(s).length)
+    assert.deepEqual(loginEnd(s), [{ state: 'cancelled' }])
+  } finally {
+    useLogin(null)
+  }
+})
+
+test('login: Orca stopping the worker closes the login\'s browser first', async () => {
+  let closed = false
+  try {
+    useLogin({
+      find: async () => CHROME,
+      login: (o) =>
+        new Promise((_, reject) =>
+          o.signal.addEventListener('abort', () => setTimeout(() => ((closed = true), reject(Object.assign(new Error('cancelled'), { code: 'cancelled' }))), 30))
+        )
+    })
+    const o = fakeOrca()
+    await o.ask('auth.login')
+    await deactivate()
+    assert.equal(closed, true)
+  } finally {
+    useLogin(null)
+  }
 })

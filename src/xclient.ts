@@ -10,6 +10,9 @@ import type { Call } from './endpoints.ts'
 
 export type Cookies = { authToken: string; ct0: string }
 
+/** A cookie value as X sets it: no spaces, quotes or separators (they would break the header). */
+export const isCookieValue = (v: string) => /^[A-Za-z0-9%_\-.]{16,512}$/.test(v)
+
 /** `kind`: why it failed, for the worker. `message` is for the person (English, short). */
 export type XFail = Error & {
   kind: 'stopped' | 'rate_limited' | 'changed' | 'failed' | 'network'
