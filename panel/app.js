@@ -447,11 +447,16 @@ function makePlayer(slot, post, m) {
 }
 
 function playerError(p, text) {
-  // A blob that would not play goes back (a try again loads it anew).
+  // A blob that would not play goes back, and is not kept as a spare (a try again reads it anew).
   if (p.blobKey) {
     p.video.removeAttribute('src')
     p.video.load()
     dropBlob(p.blobKey)
+    const b = blobs.get(p.blobKey)
+    if (b && !b.refs) {
+      URL.revokeObjectURL(b.url)
+      blobs.delete(p.blobKey)
+    }
     p.blobKey = null
   }
   p.state = 'error'

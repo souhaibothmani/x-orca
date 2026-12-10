@@ -39,8 +39,9 @@ export function xCookies(cookies: unknown): Cookies | null {
 // ---------- the browser ----------
 
 /**
- * Where the temporary login profiles go: the plugin's cache folder in the home folder, not /tmp (a
- * snap Chromium has a /tmp of its own, and would write its DevTools port where the worker cannot see).
+ * Where the temporary login profiles go: the plugin's cache folder (macOS ~/Library/Caches/x-orca,
+ * Linux ~/.cache/x-orca), only the person's own, next to the video cache. (A snap Chromium on Linux
+ * cannot write there either; it is not supported.)
  */
 export function profilesRoot(): string {
   return join(dirname(cacheRoot()), 'login')
@@ -291,13 +292,18 @@ export async function browserLogin(o: LoginOptions): Promise<Cookies> {
         const pair = `${cookies.authToken}|${cookies.ct0}`
         if (pair !== refused) {
           // The check asks X (seconds, maybe more): a cancel does not wait for it.
+          let no = () => undefined as void
           const cancelled = new Promise<never>((_, reject) => {
-            const no = () => reject(coded('cancelled', 'The login was cancelled.'))
+            no = () => reject(coded('cancelled', 'The login was cancelled.'))
             if (o.signal.aborted) no()
             else o.signal.addEventListener('abort', no, { once: true })
           })
           cancelled.catch(() => undefined)
-          if (await Promise.race([o.check(cookies), cancelled])) return cookies
+          try {
+            if (await Promise.race([o.check(cookies), cancelled])) return cookies
+          } finally {
+            o.signal.removeEventListener('abort', no)
+          }
           refused = pair
         }
       }

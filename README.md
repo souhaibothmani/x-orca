@@ -47,8 +47,9 @@ watch: the panel never posts, replies or sends messages. The only things it chan
 
 1. The worker looks for Google Chrome, Brave, Microsoft Edge, Chromium or Arc in `/Applications`
    (then `~/Applications`), in that order. None found: the panel says so and opens the paste form.
+   (On Linux: `/usr/bin`; a snap Chromium does not work, use Other ways.)
 2. It starts that browser on a **new, empty, temporary profile** (a folder only you can read,
-   `0700`), with its DevTools port on `127.0.0.1` only, at `https://x.com/i/flow/login`. Your normal
+   `0700`, in the plugin's cache folder), with its DevTools port on `127.0.0.1` only, at `https://x.com/i/flow/login`. Your normal
    browser profile is not touched, and you are not logged in there by this.
 3. You log in as usual (password, Google, Apple, a code). In a fresh profile X often asks for a
    **captcha or an "unusual login" check**: that is normal, finish it in that window.
