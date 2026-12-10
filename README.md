@@ -25,7 +25,7 @@ watch: the panel never posts, replies or sends messages. The only things it chan
    panel does not play X's videos); a quoted post as a card inside; "Name reposted"; "Replying
    to"; reply, repost, like, view and bookmark counts; long posts whole.
 4. **Actions**: **like** and **save** (bookmark) toggle at once and go back if X refuses (with a
-   note). **Repost** asks first (Repost / Undo repost, or Quote on X). **Share**: Copy link, or
+   note). **Repost** asks first (Repost or Undo repost, or Open on X). **Share**: Copy link, or
    Open on X. Every link asks where to open it: in Orca's browser or in yours ("Always" stops the
    question; Alt + click asks again).
 5. **A post**: a click on a post opens its thread above it and its replies below (X's order),
@@ -54,7 +54,9 @@ the session): then the panel shows the set-up again with the reason.
 
 To lower the risk of a block, the plugin asks X for as little as it can:
 
-- One request at a time, at least 1.5 s apart, with x.com's own page size (20).
+- One request at a time, at least 1.5 s apart, with x.com's own page size (20). The transaction
+  key is read from x.com's public app page once an hour (given up after 15 s: the request then
+  goes without it).
 - No polling in the background. While the panel is **visible**, it asks for "new posts" at most
   every 3 minutes (the worker refuses closer than 2 minutes), from X's top cursor so only newer
   posts come. A refresh of the same tab is allowed once every 20 s.
@@ -63,7 +65,9 @@ To lower the risk of a block, the plugin asks X for as little as it can:
 - **429** (too many requests): nothing at all goes to X until the reset time X gives; a banner
   says until when.
 - **401 / 403** (cookies expired, signed out, account locked): the plugin stops, forgets the
-  cookies, and shows the set-up with the reason. It does not retry.
+  cookies, and shows the set-up with the reason. It does not retry. Only a like, repost or
+  bookmark that X refuses for that one post (with its own error code, for example an author who
+  blocked you) is just a failed action: a note, and the session stays.
 - Pictures come from `pbs.twimg.com` (X's picture server, no cookies sent), only when they come
   near the view.
 

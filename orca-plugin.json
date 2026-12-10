@@ -3,7 +3,7 @@
   "id": "x-orca",
   "name": "X",
   "version": "0.1.0",
-  "description": "Your X (Twitter) home feed in the Orca sidebar, read-only: For you and Following, pictures, quotes, threads and replies; like, save and share a post.",
+  "description": "Your X (Twitter) home feed in the Orca sidebar, read-only: For you and Following, pictures, quotes, threads and replies; like, repost, save and share a post.",
   "engines": {
     "orca": ">=1.4.274"
   },

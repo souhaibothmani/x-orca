@@ -205,10 +205,18 @@ test('like, repost, bookmark: every kept copy changes (quotes too); "already don
   await assert.rejects(o.ask('post.like', { id: 'abc', on: true }), { code: 'invalid_params' })
 })
 
-test('a refused action comes back as an error (the panel rolls back)', async () => {
+test('a refused action comes back as an error (the panel rolls back); a 403 on one post keeps the session', async () => {
   const o = await connected()
   x.next.FavoriteTweet = { body: { errors: [{ code: 144, message: 'No status found with that ID.' }] } }
   await assert.rejects(o.ask('post.like', { id: '1001', on: true }), (e) => e.code === 'action_failed' && /No status found/.test(e.message))
+  x.next.FavoriteTweet = { body: { errors: [{ code: 136, message: 'You have been blocked from the author of this post.' }] }, status: 403 }
+  await assert.rejects(o.ask('post.like', { id: '1001', on: true }), (e) => e.code === 'action_failed' && /blocked/.test(e.message))
+  assert.equal((await o.ask('auth.status')).connected, true)
+  assert.equal(o.secrets.size, 2)
+  // A 403 on a read (HomeTimeline is a POST too) still stops.
+  x.next.HomeTimeline = { body: { errors: [{ code: 200, message: 'Forbidden.' }] }, status: 403 }
+  await assert.rejects(o.ask('feed.get', { tab: 'foryou' }), { code: 'not_permitted' })
+  assert.equal(o.secrets.size, 0)
 })
 
 test('429: no request at all until X\'s reset time; the status says until when', async () => {
@@ -220,6 +228,7 @@ test('429: no request at all until X\'s reset time; the status says until when',
   await assert.rejects(o.ask('feed.get', { tab: 'following' }), { code: 'unavailable' })
   assert.equal(calls.length, 0, 'nothing sent while paused')
   assert.equal((await o.ask('auth.status')).pausedUntil, reset * 1000)
+  assert.ok(o.posts.some((p) => p.event === 'auth.changed' && p.payload.pausedUntil === reset * 1000), 'the panel hears of the pause at once')
   clock = reset * 1000 + 1
   assert.equal((await o.ask('feed.get', { tab: 'following' })).posts.length, 2)
 })
@@ -309,6 +318,28 @@ test('the feed is kept in storage: a new worker starts where it was, with no rea
   await again.ask('auth.signout')
   assert.equal(again.storage.get('feed.foryou'), undefined)
   assert.equal(again.secrets.size, 0)
+})
+
+test('many new posts on top: the stored copy still has a cursor after a restart', async () => {
+  const o = await connected()
+  await o.ask('feed.get', { tab: 'foryou' })
+  const many = fixture('foryou-newer')
+  const entries = many.data.home.home_timeline_urt.instructions[0].entries
+  const tpl = entries[0]
+  const extra = Array.from({ length: 70 }, (_, i) => {
+    const e = structuredClone(tpl)
+    e.entryId = `tweet-${5000 + i}`
+    e.content.itemContent.tweet_results.result.rest_id = String(5000 + i)
+    return e
+  })
+  entries.splice(0, 1, ...extra)
+  x.next.HomeTimeline = { body: many }
+  clock += CHECK_MIN_MS + 1
+  assert.equal((await o.ask('feed.check', { tab: 'foryou' })).newCount, 70)
+  await o.ask('feed.showNew', { tab: 'foryou' })
+  await deactivate()
+  const stored = o.storage.get('feed.foryou')
+  assert.ok(stored.posts.length >= 79 && stored.bottom === 'BOTTOM-CURSOR-1' && stored.ended === false, `stored ${stored.posts.length} ${stored.bottom} ${stored.ended}`)
 })
 
 test('a cut list keeps the cursor of its last whole page', () => {

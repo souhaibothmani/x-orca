@@ -43,6 +43,8 @@ export type ClientOptions = {
 const TRANSACTION_TTL_MS = 60 * 60_000
 /** After a failed read of the app page, how long to go without the header before trying again. */
 const TRANSACTION_RETRY_MS = 10 * 60_000
+/** Reading x.com's app page for the transaction key: given up after this. */
+const TRANSACTION_TIMEOUT_MS = 15_000
 /** No limit header on a 429: wait this long. */
 const DEFAULT_PAUSE_MS = 15 * 60_000
 
@@ -55,8 +57,15 @@ export function transactionMaker(log: (m: string) => void, now: () => number = D
     if ((!maker || now() - maker.at > TRANSACTION_TTL_MS) && now() - failedAt > TRANSACTION_RETRY_MS) {
       loading ??= (async () => {
         try {
-          const tx = await ClientTransaction.create(await fetchXDocument())
-          maker = { tx, at: now() }
+          // The library's own fetches have no time limit: the whole queue would wait on them.
+          let timer: ReturnType<typeof setTimeout> | undefined
+          const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('x.com did not answer in 15 s')), TRANSACTION_TIMEOUT_MS)))
+          try {
+            const tx = await Promise.race([(async () => ClientTransaction.create(await fetchXDocument()))(), late])
+            maker = { tx, at: now() }
+          } finally {
+            clearTimeout(timer)
+          }
         } catch (e) {
           failedAt = now()
           log(`transaction id: ${(e as Error)?.name ?? 'Error'}: ${(e as Error)?.message ?? ''}`)
@@ -145,6 +154,8 @@ export function createClient(opts: ClientOptions): XClient {
     if (codes.some((n) => ALREADY_CODES.has(n))) throw xfail('failed', xmessage || 'Already done.', { status: response.status, xcode: codes.find((n) => ALREADY_CODES.has(n)) })
     if (response.status === 401 || codes.some((n) => STOP_CODES.has(n)))
       throw xfail('stopped', codes.includes(326) || codes.includes(64) ? 'X says the account is locked or suspended. Open x.com in your browser to see why.' : 'X no longer accepts these cookies (signed out, or they expired). Copy new ones from x.com.', { status: response.status, xcode: codes[0] })
+    // A like or bookmark X refuses for that post alone (a blocked or protected author) is no reason to sign out.
+    if (response.status === 403 && c.action && codes.length) throw xfail('failed', `X refused it${xmessage ? `: ${xmessage.slice(0, 160)}` : ' (403)'}.`, { status: 403, xcode: codes[0] })
     if (response.status === 403) throw xfail('stopped', `X refused the session (403${codes.length ? `, code ${codes[0]}` : ''}). Copy new cookies from x.com.`, { status: 403, xcode: codes[0] })
     if (response.status >= 300 && response.status < 400) throw xfail('stopped', 'X sent the plugin to its sign-in page: the cookies no longer work. Copy new ones from x.com.', { status: response.status })
     if (response.status === 404 && /\/graphql\//.test(c.url)) {

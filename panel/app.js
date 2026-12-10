@@ -149,13 +149,35 @@ function pumpPics() {
     const url = picsQueue.shift()
     picsRunning++
     request('media.get', { url })
-      .then((r) => pics.set(url, r.dataUrl))
-      .catch(() => pics.set(url, 'error'))
+      .then((r) => keepPic(url, r.dataUrl))
+      .catch(() => {
+        keepPic(url, 'error')
+        // A failure may pass (the network): asked again when it is drawn again, a minute on.
+        setTimeout(() => {
+          if (pics.get(url) === 'error') pics.delete(url)
+          asked.delete(url)
+        }, 60_000)
+      })
       .finally(() => {
         picsRunning--
         showPic(url)
+        // The lightbox shows the small copy until the big one is in: then it draws again.
+        const lb = S.lightbox
+        if (lb && lb.photos[lb.at]?.full === url) render()
         pumpPics()
       })
+  }
+}
+
+/** At most MAX_PICS pictures in memory: the oldest go (asked again if drawn again). */
+const MAX_PICS = 400
+function keepPic(url, value) {
+  pics.delete(url)
+  pics.set(url, value)
+  while (pics.size > MAX_PICS) {
+    const old = pics.keys().next().value
+    pics.delete(old)
+    asked.delete(old)
   }
 }
 
@@ -230,6 +252,7 @@ async function loadFeed(t = tab(), fresh = false) {
     if (t === tab()) after = fresh ? 'top' : restored ? null : 'restore'
   } catch (e) {
     f.error = why(e)
+    if (f.posts.length) toast(f.error)
   } finally {
     f.loading = false
     render()
@@ -336,7 +359,7 @@ async function loadDetail(id, fresh = false) {
       S.detail.placed = true
       const focal = document.querySelector('.detail .focal')
       const body = document.querySelector('.detail .dbody')
-      if (focal && body && S.detail.data.ancestors.length) body.scrollTop = focal.offsetTop - 8
+      if (focal && body && S.detail.data.ancestors.length) body.scrollTop = focal.offsetTop - body.offsetTop - 8
     }
   }
 }
@@ -398,7 +421,8 @@ function openMenu(e, kind, post) {
   const r = e.currentTarget.getBoundingClientRect()
   // `at`: the list's scroll when it opened; a real scroll (not the render putting it back) closes it.
   const at = document.getElementById('feed')?.scrollTop ?? 0
-  S.menu = S.menu?.kind === kind && S.menu?.key === post?.key ? null : { kind, key: post?.key ?? null, post, x: r.right, y: r.bottom, top: r.top, at }
+  const dat = document.querySelector('.detail .dbody')?.scrollTop ?? 0
+  S.menu = S.menu?.kind === kind && S.menu?.key === post?.key ? null : { kind, key: post?.key ?? null, post, x: r.right, y: r.bottom, top: r.top, at, dat }
   render()
   document.querySelector('.menu button')?.focus()
 }
@@ -410,7 +434,7 @@ function menuView() {
     h('button', { type: 'button', role: 'menuitem', onclick: (e) => (e.stopPropagation(), (S.menu = null), render(), fn()) }, icon(ic, 16), h('span', null, text))
   let items = []
   if (m.kind === 'share') items = [item('link', 'Copy link', () => copyText(m.post.url)), item('external', 'Open on X', () => open(m.post.url))]
-  else if (m.kind === 'repost') items = [item('repost', m.post.reposted ? 'Undo repost' : 'Repost', () => void toggle(m.post, 'repost')), item('external', 'Quote on X', () => open(m.post.url))]
+  else if (m.kind === 'repost') items = [item('repost', m.post.reposted ? 'Undo repost' : 'Repost', () => void toggle(m.post, 'repost')), item('external', 'Open on X', () => open(m.post.url))]
   else if (m.kind === 'me')
     items = [
       h('div', { class: 'menu-who' }, S.auth?.me?.name ?? '', h('span', { class: 'muted' }, ' @', S.auth?.me?.handle ?? '')),
@@ -693,11 +717,13 @@ function feedView() {
   const body = []
   if (S.pull > 0) body.push(h('div', { class: 'pull', style: `height: ${Math.min(S.pull, PULL_PX) / 2}px` }, S.pull >= PULL_PX ? 'Release to refresh' : 'Pull to refresh'))
   if (f.loading && !f.posts.length) body.push(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), 'Loading posts…'))
-  if (f.error) body.push(h('div', { class: 'callout danger' }, icon('warn', 15), h('span', null, f.error), h('button', { type: 'button', class: 'btn small', onclick: () => ((f.error = null), f.posts.length ? void loadMore() : void loadFeed()) }, 'Try again')))
+  if (f.error && !f.posts.length) body.push(h('div', { class: 'callout danger' }, icon('warn', 15), h('span', null, f.error), h('button', { type: 'button', class: 'btn small', onclick: () => ((f.error = null), void loadFeed()) }, 'Try again')))
   if (!f.loading && f.loaded && !f.posts.length && !f.error) body.push(h('div', { class: 'empty muted' }, tab() === 'following' ? 'Nothing here yet: posts from the people you follow show here.' : 'No posts yet.'))
   body.push(postList(f.posts))
   if (f.posts.length) {
-    if (f.loadingMore) body.push(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), 'Loading more…'))
+    if (f.error && !f.loadingMore)
+      body.push(h('div', { class: 'callout danger' }, icon('warn', 15), h('span', null, f.error), h('button', { type: 'button', class: 'btn small', onclick: () => ((f.error = null), void loadMore()) }, 'Try again')))
+    else if (f.loadingMore) body.push(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), 'Loading more…'))
     else if (!f.hasMore && f.loaded)
       body.push(h('div', { class: 'end muted' }, 'That is as far as the panel goes. ', h('a', { href: 'https://x.com/home', onclick: (e) => (e.preventDefault(), open('https://x.com/home')) }, 'Open X'), ' for more.'))
   }
@@ -729,7 +755,7 @@ function detailView() {
       h('button', { type: 'button', class: 'icon-btn' + (d?.loading ? ' spin' : ''), title: 'Refresh', 'aria-label': 'Refresh the post', disabled: d?.loading, onclick: () => void loadDetail(d.id, true) }, icon('refresh', 17)),
       post ? h('button', { type: 'button', class: 'icon-btn', title: 'Share', 'aria-label': 'Share', onclick: (e) => openMenu(e, 'share', post) }, icon('share', 17)) : null
     ),
-    h('div', { class: 'dbody' }, body)
+    h('div', { class: 'dbody', onscroll: (e) => S.menu && Math.abs(e.currentTarget.scrollTop - (S.menu.dat ?? 0)) > 8 && ((S.menu = null), document.querySelector('.menu')?.remove()) }, body)
   )
 }
 

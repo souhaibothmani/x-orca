@@ -18,6 +18,8 @@ export type Call = {
   url: string
   params?: Record<string, string>
   body?: unknown
+  /** A like, repost or bookmark: X refusing it alone does not end the session. */
+  action?: boolean
 }
 
 /** Posts asked for per page: what x.com itself asks for. */
@@ -84,6 +86,8 @@ export function toCall(config: AxiosLike): Call {
   return call
 }
 
+const action = (config: AxiosLike): Call => ({ ...toCall(config), action: true })
+
 export const endpoints = {
   /** Who the cookies belong to: X's cheapest signed-in call. */
   whoami: (): Call => ({
@@ -96,10 +100,10 @@ export const endpoints = {
   home: (tab: Tab, cursor?: string): Call => toCall(tab === 'foryou' ? UserRequests.recommended(PAGE_SIZE, cursor) : UserRequests.followed(PAGE_SIZE, cursor)),
   /** A post with its thread and replies (TweetDetail). */
   detail: (id: string, cursor?: string): Call => toCall(TweetRequests.replies(id, cursor)),
-  like: (id: string): Call => toCall(TweetRequests.like(id)),
-  unlike: (id: string): Call => toCall(TweetRequests.unlike(id)),
-  repost: (id: string): Call => toCall(TweetRequests.retweet(id)),
-  unrepost: (id: string): Call => toCall(TweetRequests.unretweet(id)),
-  bookmark: (id: string): Call => toCall(TweetRequests.bookmark(id)),
-  unbookmark: (id: string): Call => toCall(TweetRequests.unbookmark(id))
+  like: (id: string): Call => action(TweetRequests.like(id)),
+  unlike: (id: string): Call => action(TweetRequests.unlike(id)),
+  repost: (id: string): Call => action(TweetRequests.retweet(id)),
+  unrepost: (id: string): Call => action(TweetRequests.unretweet(id)),
+  bookmark: (id: string): Call => action(TweetRequests.bookmark(id)),
+  unbookmark: (id: string): Call => action(TweetRequests.unbookmark(id))
 }

@@ -34,7 +34,9 @@ const MAX_IMAGES = 200
 const IMAGE_MAX_BYTES = 700_000
 const IMAGE_HOST = /^https:\/\/pbs\.twimg\.com\/[A-Za-z0-9_\-./%]+(\?[A-Za-z0-9_=&\-.%]*)?$/
 /** The worker's answers stay well under Orca's 1 MiB. */
-const ANSWER_MAX_CHARS = 900_000
+const ANSWER_MAX_BYTES = 900_000
+/** Replies kept per opened post ("Show more replies" stops there). */
+const MAX_REPLIES = 300
 
 const TABS: readonly Tab[] = ['foryou', 'following']
 const isTab = (v: unknown): v is Tab => v === 'foryou' || v === 'following'
@@ -87,12 +89,12 @@ export function cut(f: FeedState, max: number): void {
   }
 }
 
-let stopWorker: (() => void) | null = null
-/** Orca awaits it before the worker stops. */
+let stopWorker: (() => Promise<void>) | null = null
+/** Orca awaits it before the worker stops: the feeds still waiting are written first. */
 export async function deactivate(): Promise<void> {
   const stop = stopWorker
   stopWorker = null
-  stop?.()
+  await stop?.()
 }
 
 /** Tests: no pause between requests, no transaction id. */
@@ -203,6 +205,9 @@ export default function activate(orca: OrcaWorkerApi): void {
         return fail('not_permitted', e.message)
       }
       case 'rate_limited':
+        // The panel shows until when (its banner reads the status).
+        orca.panels.post('auth.changed', await status())
+        return fail('unavailable', e.message)
       case 'network':
         return fail('unavailable', e.message)
       default:
@@ -254,25 +259,27 @@ export default function activate(orca: OrcaWorkerApi): void {
   function save(tab: Tab): void {
     clearTimeout(saveTimers.get(tab)?.timer)
     const started = epoch
-    const timer = setTimeout(() => writeFeed(tab, started), 1500)
+    const timer = setTimeout(() => void writeFeed(tab, started), 1500)
     ;(timer as { unref?: () => void }).unref?.()
     saveTimers.set(tab, { timer, epoch: started })
   }
-  function writeFeed(tab: Tab, started: number): void {
+  function writeFeed(tab: Tab, started: number): Promise<void> {
     saveTimers.delete(tab)
     const f = feeds.get(tab)
-    if (!f || !me || started !== epoch) return
+    if (!f || !me || started !== epoch) return Promise.resolve()
     const copy: FeedState = { ...f }
-    cut(copy, STORED_POSTS)
-    void Promise.resolve(orca.storage.set(FEED_KEY(tab), jsonOnly({ account: me.id, posts: copy.posts, top: copy.top, bottom: copy.bottom, pageEnds: copy.pageEnds, loadedAt: copy.loadedAt, ended: copy.ended }) as never)).catch((e: Error) =>
-      orca.log(`feed not kept: ${e?.message ?? e}`)
+    // At least to the first page end: a copy with no cursor would end the list after a restart.
+    cut(copy, Math.max(STORED_POSTS, f.pageEnds[0]?.end ?? 0))
+    return Promise.resolve(orca.storage.set(FEED_KEY(tab), jsonOnly({ account: me.id, posts: copy.posts, top: copy.top, bottom: copy.bottom, pageEnds: copy.pageEnds, loadedAt: copy.loadedAt, ended: copy.ended }) as never)).then(
+      () => undefined,
+      (e: Error) => orca.log(`feed not kept: ${e?.message ?? e}`)
     )
   }
 
   function feedOut(tab: Tab, f: FeedState): Feed {
     let posts = f.posts
     // Answers stay under Orca's cap even with very long posts.
-    while (posts.length > 20 && JSON.stringify(posts).length > ANSWER_MAX_CHARS) posts = posts.slice(0, Math.floor(posts.length * 0.8))
+    while (posts.length > 20 && Buffer.byteLength(JSON.stringify(posts)) > ANSWER_MAX_BYTES) posts = posts.slice(0, Math.floor(posts.length * 0.8))
     return { tab, posts, hasMore: !!f.bottom && !f.ended && posts.length === f.posts.length, newCount: f.pending.length, loadedAt: f.loadedAt }
   }
 
@@ -320,7 +327,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const seen = new Set(f.posts.map((p) => p.key))
       const added = t.posts.filter((p) => !seen.has(p.key))
       f.posts = f.posts.concat(added)
-      // The same cursor back, or nothing new twice: the end.
+      // No next cursor, the same cursor back, or an empty page: the end.
       f.ended = !t.bottom || t.bottom === cursor || (!added.length && !t.posts.length)
       f.bottom = t.bottom
       if (t.bottom) f.pageEnds.push({ end: f.posts.length, cursor: t.bottom })
@@ -357,9 +364,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!isTab(tab)) throw fail('invalid_params', 'Unknown tab.')
     const f = await feedState(tab)
     if (!f.pending.length) return feedOut(tab, f)
-    const n = f.pending.length
+    const before = f.posts.length
     const keys = new Set(f.pending.map((p) => p.key))
     f.posts = f.pending.concat(f.posts.filter((p) => !keys.has(p.key)))
+    // Page ends move by what really came on top (a new post that was further down moved up).
+    const n = f.posts.length - before
     f.pageEnds = f.pageEnds.map((p) => ({ ...p, end: p.end + n }))
     if (f.pendingTop) f.top = f.pendingTop
     f.pending = []
@@ -402,11 +411,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     const cursor = d.bottom
     return once('replies|' + id + '|' + cursor, async () => {
       const t = parseTimeline(await client.call(endpoints.detail(id, cursor)), id)
-      if (d.bottom !== cursor) return { replies: [], hasMore: d.hasMore }
+      // Refreshed (a new copy) or moved on meanwhile: this page belongs to nothing shown.
+      if (details.get(id) !== d || d.bottom !== cursor) return { replies: [], hasMore: d.hasMore }
       const seen = new Set([d.post, ...d.ancestors, ...d.replies].map((p) => p.key))
       const added = t.posts.filter((p) => !seen.has(p.key) && p.id !== id)
       d.replies = d.replies.concat(added)
-      d.bottom = t.bottom && t.bottom !== cursor ? t.bottom : null
+      d.bottom = t.bottom && t.bottom !== cursor && d.replies.length < MAX_REPLIES ? t.bottom : null
       d.hasMore = !!d.bottom
       return { replies: added, hasMore: d.hasMore }
     })
@@ -557,12 +567,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { ok: true as const }
   })
 
-  stopWorker = () => {
+  stopWorker = async () => {
     // Changes still waiting are written now: the worker is about to stop.
+    const writes: Promise<void>[] = []
     for (const [tab, { timer, epoch: started }] of [...saveTimers]) {
       clearTimeout(timer)
-      writeFeed(tab, started)
+      writes.push(writeFeed(tab, started))
     }
+    await Promise.all(writes)
   }
 }
 
