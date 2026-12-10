@@ -79,7 +79,7 @@ function h(tag, props, ...children) {
 const request = (name, input) => orca.plugin.request(name, input === undefined ? {} : JSON.parse(JSON.stringify(input)))
 const why = (e) => e?.message || 'Something went wrong.'
 
-const emptyFeed = () => ({ posts: [], hasMore: false, newCount: 0, loadedAt: 0, loading: false, loadingMore: false, error: null, checkedAt: 0, loaded: false })
+const emptyFeed = () => ({ posts: [], hasMore: false, newCount: 0, loadedAt: 0, loading: false, loadingMore: false, error: null, errorFrom: null, checkedAt: 0, loaded: false })
 
 const S = {
   auth: null,
@@ -252,6 +252,7 @@ async function loadFeed(t = tab(), fresh = false) {
     if (t === tab()) after = fresh ? 'top' : restored ? null : 'restore'
   } catch (e) {
     f.error = why(e)
+    f.errorFrom = 'refresh'
     if (f.posts.length) toast(f.error)
   } finally {
     f.loading = false
@@ -274,6 +275,7 @@ async function loadMore() {
     f.hasMore = r.hasMore
   } catch (e) {
     f.error = why(e)
+    f.errorFrom = 'more'
   } finally {
     f.loadingMore = false
     render()
@@ -722,7 +724,7 @@ function feedView() {
   body.push(postList(f.posts))
   if (f.posts.length) {
     if (f.error && !f.loadingMore)
-      body.push(h('div', { class: 'callout danger' }, icon('warn', 15), h('span', null, f.error), h('button', { type: 'button', class: 'btn small', onclick: () => ((f.error = null), void loadMore()) }, 'Try again')))
+      body.push(h('div', { class: 'callout danger' }, icon('warn', 15), h('span', null, f.error), h('button', { type: 'button', class: 'btn small', onclick: () => ((f.error = null), f.errorFrom === 'refresh' ? refresh() : void loadMore()) }, 'Try again')))
     else if (f.loadingMore) body.push(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), 'Loading more…'))
     else if (!f.hasMore && f.loaded)
       body.push(h('div', { class: 'end muted' }, 'That is as far as the panel goes. ', h('a', { href: 'https://x.com/home', onclick: (e) => (e.preventDefault(), open('https://x.com/home')) }, 'Open X'), ' for more.'))
