@@ -137,3 +137,24 @@ test('cache: past its cap the least recently played go; a replayed one stays; st
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('cache: a video not played for 12 hours goes even under the size cap; a recent one stays', async () => {
+  const dir = tmp()
+  const urls = [1, 2].map((n) => `${V}w${n}.mp4`)
+  const s = server(Object.fromEntries(urls.map((u, i) => [u, bytes(1000, i)])))
+  const cache = createVideoCache({ dir, fetch: s.fetch })
+  const age = (name, hours) => {
+    const t = (Date.now() - hours * 3600_000) / 1000
+    fs.utimesSync(path.join(dir, name), t, t)
+  }
+  try {
+    const a = await cache.get('5-1', urls[0])
+    const b = await cache.get('6-1', urls[1])
+    age(a.name, 13)
+    age(b.name, 11)
+    assert.equal(await cache.evict(), 1)
+    assert.deepEqual(fs.readdirSync(dir), [b.name])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

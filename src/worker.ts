@@ -128,6 +128,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   // Videos: half-written files go, and the cache is brought under its cap.
   const videos = createVideoCache({ userAgent: USER_AGENT, ...videoOptions })
   void videos.clean().catch(() => undefined)
+  // Videos not played for 12 hours go while Orca stays open too.
+  const videoSweep = setInterval(() => void videos.evict().catch(() => 0), 3600_000)
+  ;(videoSweep as { unref?: () => void }).unref?.()
   const serve = ((name: string, fn: (input: never) => unknown) =>
     orca.panels.handle(name as never, (async (input: never) => {
       try {
@@ -720,6 +723,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   stopWorker = async () => {
+    clearInterval(videoSweep)
     // The login's browser is closed and its temporary profile deleted before the worker goes
     // (browserLogin's cleanup takes at most about 7 s).
     const open = login

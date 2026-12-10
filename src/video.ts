@@ -12,6 +12,8 @@ import { join } from 'node:path'
 export const MAX_VIDEO_BYTES = 200 * 1024 * 1024
 /** The cache folder stops at this: the least recently played go first. */
 export const CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024
+/** A video not played for this long is deleted (at start, after a download, and every hour). */
+export const CACHE_MAX_AGE_MS = 12 * 3600_000
 /** Room for the MP4's own data over bitrate × length, when the size is guessed. */
 const OVERHEAD = 1.15
 /** Bytes per piece the panel reads (base64 makes it 800 KiB: under Orca's 1 MiB answer). */
@@ -79,18 +81,21 @@ export type CacheOptions = {
   dir?: string
   maxBytes?: number
   maxFile?: number
+  maxAgeMs?: number
   fetch?: typeof fetch
   userAgent?: string
 }
 
 /**
- * The video cache on disk: one file per video, the least recently played deleted past maxBytes.
+ * The video cache on disk: one file per video, the least recently played deleted past maxBytes,
+ * and any not played for maxAgeMs.
  * Two asks for the same video share one download.
  */
 export function createVideoCache(o: CacheOptions = {}) {
   const dir = o.dir ?? cacheRoot()
   const maxBytes = o.maxBytes ?? CACHE_MAX_BYTES
   const maxFile = o.maxFile ?? MAX_VIDEO_BYTES
+  const maxAge = o.maxAgeMs ?? CACHE_MAX_AGE_MS
   const doFetch = o.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a))
   const loading = new Map<string, { done: Promise<Cached>; listeners: Set<Progress> }>()
   /** Files the panel read in the last minute (it reads the next piece now): eviction leaves them. */
@@ -99,7 +104,7 @@ export function createVideoCache(o: CacheOptions = {}) {
 
   const prepare = () => (ready ??= mkdir(dir, { recursive: true, mode: 0o700 }).then(() => undefined))
 
-  /** Deletes the least recently used files until the folder fits; `keep` stays. */
+  /** Deletes the files not played for maxAge, then the least recently used until the folder fits; `keep` stays. */
   async function evict(keep?: string): Promise<number> {
     const files: { name: string; size: number; at: number }[] = []
     for (const name of await readdir(dir).catch(() => [] as string[])) {
@@ -109,8 +114,9 @@ export function createVideoCache(o: CacheOptions = {}) {
     }
     let total = files.reduce((n, f) => n + f.size, 0)
     let removed = 0
+    const old = Date.now() - maxAge
     for (const f of files.sort((a, b) => a.at - b.at)) {
-      if (total <= maxBytes) break
+      if (total <= maxBytes && f.at >= old) break
       if (f.name === keep || inUse.has(f.name) || loading.has(f.name)) continue
       await rm(join(dir, f.name), { force: true }).then(
         () => ((total -= f.size), removed++),
