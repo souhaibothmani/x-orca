@@ -204,23 +204,6 @@ header.top {
   overscroll-behavior: contain;
 }
 
-.pill {
-  position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 5;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: var(--link);
-  color: #fff;
-  font-weight: 600;
-  box-shadow: 0 4px 14px rgb(0 0 0 / 30%);
-}
-
 .pull {
   display: flex;
   align-items: center;
@@ -1072,4 +1055,271 @@ details.other > summary {
 
 details.other > summary:hover {
   color: var(--fg);
+}
+
+/* Newer posts found: a small dot on the Refresh button (nothing floats over the feed). */
+.icon-btn.refresh {
+  position: relative;
+}
+
+.new-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--link);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+/* ---------- the video player (and GIFs) ---------- */
+
+.link-btn {
+  color: var(--link);
+  font-weight: 600;
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+.player {
+  background: #000;
+  outline: none;
+}
+
+.player:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--link);
+}
+
+.player .poster,
+.player .vid {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.player .vid {
+  object-fit: contain;
+  background: #000;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.player.ready .vid {
+  opacity: 1;
+}
+
+.player.gif .vid {
+  object-fit: cover;
+}
+
+/* The big play button in the middle, over the poster or a paused video. */
+.vplay {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-left: 3px;
+  background: var(--link);
+  color: #fff;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 35%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s, transform 0.15s;
+}
+
+.player.paused:not(.loading):not(.failed):not(.gif) .vplay {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.vplay:hover {
+  transform: scale(1.06);
+}
+
+/* Loading: a thin ring that fills, with the percent in it. */
+.vload {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 55%);
+  color: #fff;
+}
+
+.player.loading .vload {
+  display: flex;
+}
+
+.vload .ring {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: conic-gradient(var(--link) calc(var(--p, 0) * 1%), rgb(255 255 255 / 18%) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+}
+
+.vload.unknown .ring {
+  background: conic-gradient(var(--link) 25%, rgb(255 255 255 / 18%) 0);
+  animation: spin 0.9s linear infinite;
+}
+
+.vload .pct {
+  position: relative;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.player.gif .vload {
+  width: 40px;
+  height: 40px;
+}
+
+.player.gif .vload .pct {
+  display: none;
+}
+
+/* Cannot play: a small line at the bottom, the poster stays. */
+.verr {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: none;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 78%);
+  color: #fff;
+  font-size: 12.5px;
+}
+
+.player.failed .verr {
+  display: flex;
+}
+
+.verr .link-btn {
+  color: #6cc4ff;
+}
+
+/* The controls: at the bottom, on hover, focus, or when paused. */
+.vctl {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 18px 8px 4px;
+  background: linear-gradient(transparent, rgb(0 0 0 / 70%));
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.15s;
+  pointer-events: none;
+}
+
+.player.ready:hover .vctl,
+.player.ready:focus-within .vctl,
+.player.ready.paused .vctl {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.vrow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.vrow .grow {
+  flex: 1;
+}
+
+.vbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 5px;
+  border-radius: 50%;
+  color: #fff;
+}
+
+.vbtn:hover {
+  background: rgb(255 255 255 / 16%);
+}
+
+.vbtn.rate {
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.vtime {
+  margin-left: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* A thin scrubber, filled up to where the video is. */
+.scrub {
+  display: block;
+  width: 100%;
+  height: 14px;
+  margin: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.scrub::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--link) var(--v, 0%), rgb(255 255 255 / 35%) var(--v, 0%));
+}
+
+.scrub::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: var(--link);
+  transform: scale(0);
+  transition: transform 0.1s;
+}
+
+.scrub:hover::-webkit-slider-thumb,
+.scrub:focus-visible::-webkit-slider-thumb {
+  transform: scale(1);
+}
+
+/* Full size: the same player, in the lightbox. */
+.lightbox.video .player.big {
+  position: relative;
+  width: calc(100% - 16px);
+  aspect-ratio: 16 / 9;
+  max-height: calc(100% - 90px);
+  border-radius: 10px;
+  overflow: hidden;
 }

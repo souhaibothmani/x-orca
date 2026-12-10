@@ -5,6 +5,9 @@
 //   #light    Orca's light theme     #slow     X asked to slow down
 //   #nobrowser  Log in with X finds no Chromium browser
 // Log in with X waits until the check calls window.__finishLogin() (or __failLogin(text)).
+// Videos: dev/media/*.mp4 (made with ffmpeg's test patterns), "downloaded" with progress, read in
+// pieces as the worker serves them. window.__holdVideo = true stops a download at 40 % until
+// window.__releaseVideo(); window.__videoFail = 'too_large' (or 'action_failed') fails the next one.
 const hash = location.hash
 const light = hash.includes('light')
 const root = document.documentElement
@@ -39,7 +42,7 @@ const T = (text) => ({ t: 'text', text })
 const link = (text, href) => ({ t: 'link', text, href })
 const at = (handle) => ({ t: 'mention', text: '@' + handle, handle })
 const tag = (t) => ({ t: 'tag', text: '#' + t, tag: t })
-const photo = (name, w = 1200, h = 800, alt = null) => ({ kind: 'photo', thumb: pbs(`media/${name}?format=jpg&name=small`), full: pbs(`media/${name}?format=jpg&name=medium`), width: w, height: h, alt, durationMs: null })
+const photo = (name, w = 1200, h = 800, alt = null) => ({ kind: 'photo', thumb: pbs(`media/${name}?format=jpg&name=small`), full: pbs(`media/${name}?format=jpg&name=medium`), width: w, height: h, alt, durationMs: null, video: null })
 let n = 0
 const post = (author, minsAgo, segments, x = {}) => {
   const id = String(1_900_000 + ++n)
@@ -56,13 +59,13 @@ const longText = 'Notes from the field, part three.\n\nWe moved the whole bench 
 const foryou = [
   post(P.mara, 2, [T('Shipping the new parser today & it handles '), tag('edgecases'), T('. Thanks '), at('tobin_builds'), T('! Notes: '), link('example.com/notes/parser', 'https://example.com/notes/parser')], { liked: true, likeCount: 1520, viewCount: 12345, replyCount: 14 }),
   post(P.tobin, 25, [T('Four views of the workshop')], { media: [photo('bench1', 1200, 800, 'A wooden bench with tools'), photo('bench2', 800, 1200), photo('bench3'), photo('bench4')], viewCount: 48211, likeCount: 3120 }),
-  post(P.nessa, 70, [T('Bench test, take two')], { repostedBy: P.lio, key: 'rp-1', media: [{ kind: 'video', thumb: pbs('amplify_video_thumb/7101/img/vid?format=jpg&name=small'), full: pbs('amplify_video_thumb/7101/img/vid?format=jpg&name=medium'), width: 1280, height: 720, alt: null, durationMs: 42500 }], repostCount: 40 }),
+  post(P.nessa, 70, [T('Bench test, take two')], { repostedBy: P.lio, key: 'rp-1', media: [{ kind: 'video', thumb: pbs('amplify_video_thumb/7101/img/vid?format=jpg&name=small'), full: pbs('amplify_video_thumb/7101/img/vid?format=jpg&name=medium'), width: 1280, height: 720, alt: null, durationMs: 4000, video: { key: '7101-832000', url: 'https://video.twimg.com/amplify_video/7101/vid/avc1/640x360/clip.mp4' } }], repostCount: 40 }),
   post(P.lio, 95, [T('This is the way')], { quoted }),
   post(P.nessa, 130, [T(longText + ' '), tag('longread')], { bookmarked: true, bookmarkCount: 31 }),
   post(P.mara, 160, [T('Thread: how the cache works (1/2)')], { thread: 'c1' }),
   post(P.mara, 159, [T('It keeps the last page and nothing else (2/2)')], { thread: 'c1', replyingTo: ['maraquell_dev'] }),
   post(P.city, 220, [T('The harbor walkway reopens on Saturday. Details: '), link('example.org/walkway', 'https://example.org/walkway')], { media: [photo('walkway', 1600, 900)] }),
-  post(P.lio, 260, [T('Me, every Monday')], { media: [{ kind: 'gif', thumb: pbs('tweet_video_thumb/gif1?format=jpg&name=small'), full: pbs('tweet_video_thumb/gif1?format=jpg&name=medium'), width: 480, height: 270, alt: null, durationMs: null }], viewCount: null }),
+  post(P.lio, 260, [T('Me, every Monday')], { media: [{ kind: 'gif', thumb: pbs('tweet_video_thumb/gif1?format=jpg&name=small'), full: pbs('tweet_video_thumb/gif1?format=jpg&name=medium'), width: 480, height: 270, alt: null, durationMs: null, video: { key: '7201-0', url: 'https://video.twimg.com/tweet_video/gif1.mp4' } }], viewCount: null }),
   post(P.tobin, 300, [T('Agreed, the cache helps')], { replyingTo: ['maraquell_dev', 'liobrandt'] }),
   post(P.nessa, 340, [T('Two pictures, side by side')], { media: [photo('pair1'), photo('pair2')] }),
   post(P.lio, 400, [T('It quotes something that is gone')], { quotedUnavailable: true })
@@ -155,8 +158,36 @@ const answers = {
   'post.repost': toggle('repost'),
   'post.bookmark': toggle('bookmark'),
   'media.get': ({ url }) => ({ dataUrl: picture(url) }),
-  'link.orca': ({ url }) => ((window.__orcaOpened = (window.__orcaOpened || []).concat([url])), { ok: true })
+  'link.orca': ({ url }) => ((window.__orcaOpened = (window.__orcaOpened || []).concat([url])), { ok: true }),
+  'video.fetch': async ({ key, url }) => {
+    if (!/^https:\/\/video\.twimg\.com\//.test(url)) throw fail('invalid_params', 'Not an X video.')
+    if (window.__videoFail) {
+      const code = window.__videoFail
+      window.__videoFail = null
+      throw fail(code, code === 'too_large' ? 'Too big to play here.' : 'The video did not load (500).')
+    }
+    const name = `${key}-${url.includes('gif') ? 'gif' : 'clip'}`
+    const bytes = new Uint8Array(await (await fetch(url.includes('gif') ? 'media/gif.mp4' : 'media/clip.mp4')).arrayBuffer())
+    // The download, in steps, as the worker reports it.
+    for (let i = 1; i <= 10; i++) {
+      if (i === 5 && window.__holdVideo) await new Promise((r) => (window.__releaseVideo = r))
+      await new Promise((r) => setTimeout(r, url.includes('gif') ? 5 : 40))
+      window.__emit('video.progress', { key, loaded: Math.round((bytes.length * (i - 1)) / 10), total: bytes.length })
+    }
+    videoFiles[name] = bytes
+    return { name, size: bytes.length, pieces: Math.ceil(bytes.length / PIECE), type: 'video/mp4' }
+  },
+  'video.piece': ({ name, index }) => {
+    const bytes = videoFiles[name]
+    if (!bytes) throw fail('conflict', 'The video is gone from the cache; play it again.')
+    let bin = ''
+    for (const b of bytes.subarray(index * PIECE, (index + 1) * PIECE)) bin += String.fromCharCode(b)
+    return { data: btoa(bin) }
+  }
 }
+/** Small pieces here, so the read shows too (the worker's are 600 KiB). */
+const PIECE = 20 * 1024
+const videoFiles = {}
 
 /** An invented picture for an address: a gradient, with a circle for profile pictures. */
 function picture(url) {

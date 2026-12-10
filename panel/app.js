@@ -27,7 +27,6 @@ const ICONS = {
   back: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
   external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h11"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
-  up: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
   close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   left: '<path d="m15 18-6-6 6-6"/>',
   right: '<path d="m9 18 6-6-6-6"/>',
@@ -35,7 +34,12 @@ const ICONS = {
   warn: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
   user: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
-  xmark: '<path d="M4 4l16 16M20 4L4 20"/>'
+  xmark: '<path d="M4 4l16 16M20 4L4 20"/>',
+  pause: '<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>',
+  sound: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
+  muted: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/>',
+  expand: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
+  shrink: '<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>'
 }
 
 function icon(name, size = 18, fill = false) {
@@ -76,7 +80,7 @@ function h(tag, props, ...children) {
 
 // ---------- state ----------
 
-const request = (name, input) => orca.plugin.request(name, input === undefined ? {} : JSON.parse(JSON.stringify(input)))
+const request = (name, input, options) => orca.plugin.request(name, input === undefined ? {} : JSON.parse(JSON.stringify(input)), ...(options ? [options] : []))
 const why = (e) => e?.message || 'Something went wrong.'
 
 const emptyFeed = () => ({ posts: [], hasMore: false, newCount: 0, loadedAt: 0, loading: false, loadingMore: false, error: null, errorFrom: null, checkedAt: 0, loaded: false })
@@ -229,6 +233,346 @@ function avatar(a, size = 'md') {
   return h('span', { class: `avatar ${size}`, 'data-letter': (a?.name || a?.handle || '?').trim().charAt(0).toUpperCase() }, a?.avatar ? pic(a.avatar, 'av', '') : null)
 }
 
+// ---------- videos and GIFs: the worker downloads them, the panel plays them from blob: URLs ----------
+
+/** Playback speeds, in turn. */
+const RATES = [1, 1.5, 2]
+/** Loaded videos kept for an instant replay after their player went, and their total size cap. */
+const SPARE_BLOBS = 4
+const SPARE_BYTES = 150 * 1024 * 1024
+/** A GIF must stay in view this long before it loads (posts scrolled past quickly load nothing). */
+const GIF_DWELL_MS = 300
+
+/** blob: URLs by video key: { url, size, refs }. Unused ones go past the caps (revoked). */
+const blobs = new Map()
+/** Loads under way by video key: { promise, loaded, total, got, pieces }. Shared by every player. */
+const videoLoads = new Map()
+/** Players by place (see mediaView); their elements live across renders, so playing goes on. */
+const players = new Map()
+/** The places drawn by the render under way (a player not drawn again is let go). */
+let placed = new Set()
+
+function bytesOf(b64) {
+  const str = atob(b64)
+  const out = new Uint8Array(str.length)
+  for (let i = 0; i < str.length; i++) out[i] = str.charCodeAt(i)
+  return out
+}
+
+function takeBlob(key) {
+  const b = blobs.get(key)
+  if (!b) return null
+  b.refs++
+  // The most recently used last (the spares go oldest first).
+  blobs.delete(key)
+  blobs.set(key, b)
+  return b.url
+}
+
+function dropBlob(key) {
+  const b = blobs.get(key)
+  if (b) b.refs = Math.max(0, b.refs - 1)
+  let spare = [...blobs.values()].filter((x) => !x.refs)
+  let bytes = spare.reduce((n, x) => n + x.size, 0)
+  for (const [k, x] of blobs) {
+    if (spare.length <= SPARE_BLOBS && bytes <= SPARE_BYTES) break
+    if (x.refs) continue
+    URL.revokeObjectURL(x.url)
+    blobs.delete(k)
+    spare = spare.filter((y) => y !== x)
+    bytes -= x.size
+  }
+}
+
+/** The video as a blob: URL (one download and one read per video, whoever asks). */
+function loadVideo(v) {
+  const kept = takeBlob(v.key)
+  if (kept) return Promise.resolve(kept)
+  let load = videoLoads.get(v.key)
+  if (!load) {
+    load = { loaded: 0, total: 0, got: 0, pieces: 0, promise: null }
+    const l = load
+    l.promise = (async () => {
+      const meta = await request('video.fetch', { key: v.key, url: v.url }, { timeoutMs: 330_000 })
+      l.loaded = l.total = meta.size
+      l.pieces = meta.pieces
+      const parts = []
+      for (let i = 0; i < meta.pieces; i++) {
+        parts.push(bytesOf((await request('video.piece', { name: meta.name, index: i })).data))
+        l.got = i + 1
+        showProgress(v.key)
+      }
+      blobs.set(v.key, { url: URL.createObjectURL(new Blob(parts, { type: 'video/mp4' })), size: meta.size, refs: 0 })
+    })().finally(() => videoLoads.delete(v.key))
+    videoLoads.set(v.key, l)
+  }
+  return load.promise.then(() => {
+    const url = takeBlob(v.key)
+    if (!url) throw new Error('The video is gone; play it again.')
+    return url
+  })
+}
+
+/** Download 0–90 %, the read into the panel the rest; null while the size is unknown. */
+function percentOf(key) {
+  const l = videoLoads.get(key)
+  if (!l) return 0
+  if (l.pieces) return 90 + Math.floor((l.got / l.pieces) * 10)
+  return l.total ? Math.floor((l.loaded / l.total) * 90) : null
+}
+
+function showProgress(key) {
+  const pct = percentOf(key)
+  for (const p of players.values()) {
+    if (p.m.video.key !== key || p.state !== 'loading') continue
+    p.ring.style.setProperty('--p', String(pct ?? 0))
+    p.ring.classList.toggle('unknown', pct === null)
+    p.pct.textContent = pct === null ? L.size(videoLoads.get(key)?.loaded ?? 0) : `${pct}%`
+  }
+}
+
+const clock = (sec) => {
+  const t = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0))
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`
+}
+
+function setIcon(button, name, label) {
+  button.replaceChildren(icon(name, name === 'play' || name === 'pause' ? 18 : 17, name === 'play' || name === 'pause'))
+  button.setAttribute('aria-label', label)
+  button.title = label
+}
+
+/** Pause when the card leaves the view; a GIF goes on when it comes back. */
+const inView = new IntersectionObserver(
+  (entries) => {
+    for (const e of entries) {
+      const p = [...players.values()].find((x) => x.el === e.target)
+      if (!p || p.state !== 'ready') continue
+      if (e.intersectionRatio < 0.25) {
+        if (!p.video.paused) {
+          p.video.pause()
+          p.outOfView = true
+        }
+      } else if (p.gif && p.outOfView) {
+        p.outOfView = false
+        void p.video.play().catch(() => undefined)
+      }
+    }
+  },
+  { threshold: [0, 0.25] }
+)
+
+function makePlayer(slot, post, m) {
+  const gif = m.kind === 'gif'
+  const video = h('video', { class: 'vid', playsinline: true, preload: 'auto', disablepictureinpicture: true, 'aria-label': m.alt || (gif ? 'GIF' : 'Video') })
+  video.muted = gif || kept('videoMuted') === true
+  if (gif) video.loop = true
+  const pct = h('span', { class: 'pct' }, '0%')
+  const ring = h('div', { class: 'vload', role: 'progressbar', 'aria-label': 'Loading the video' }, h('span', { class: 'ring' }), pct)
+  const center = h('button', { type: 'button', class: 'vplay', 'aria-label': 'Play' }, icon('play', 24, true))
+  const err = h('div', { class: 'verr', role: 'alert' })
+  const p = { slot, post, m, gif, state: 'idle', el: null, video, ring, pct, center, err, rate: 1, outOfView: false, blobKey: null }
+  const kids = [pic(m.thumb, 'mpic poster', ''), video, ring, center, err]
+  if (!gif) {
+    const scrub = h('input', { class: 'scrub', type: 'range', min: '0', max: '1000', step: '1', value: '0', 'aria-label': 'Seek' })
+    const play = h('button', { type: 'button', class: 'vbtn' })
+    const time = h('span', { class: 'vtime' }, '0:00 / ' + clock((m.durationMs ?? 0) / 1000))
+    const rate = h('button', { type: 'button', class: 'vbtn rate', 'aria-label': 'Speed 1×', title: 'Speed' }, '1×')
+    const mute = h('button', { type: 'button', class: 'vbtn' })
+    const big = h('button', { type: 'button', class: 'vbtn' })
+    setIcon(play, 'play', 'Play')
+    setIcon(mute, video.muted ? 'muted' : 'sound', video.muted ? 'Unmute' : 'Mute')
+    setIcon(big, 'expand', 'Full size')
+    let seeking = false
+    scrub.addEventListener('input', () => {
+      seeking = true
+      if (Number.isFinite(video.duration)) video.currentTime = (Number(scrub.value) / 1000) * video.duration
+    })
+    scrub.addEventListener('change', () => (seeking = false))
+    const tick = () => {
+      const d = Number.isFinite(video.duration) ? video.duration : (m.durationMs ?? 0) / 1000
+      if (!seeking && d) scrub.value = String(Math.round((video.currentTime / d) * 1000))
+      scrub.style.setProperty('--v', `${d ? (video.currentTime / d) * 100 : 0}%`)
+      time.textContent = `${clock(video.currentTime)} / ${clock(d)}`
+    }
+    video.addEventListener('timeupdate', tick)
+    video.addEventListener('loadedmetadata', tick)
+    play.addEventListener('click', () => toggleVideo(p))
+    rate.addEventListener('click', () => {
+      p.rate = RATES[(RATES.indexOf(p.rate) + 1) % RATES.length]
+      video.playbackRate = p.rate
+      rate.textContent = `${p.rate}×`
+      rate.setAttribute('aria-label', `Speed ${p.rate}×`)
+    })
+    mute.addEventListener('click', () => {
+      video.muted = !video.muted
+      keep('videoMuted', video.muted || undefined)
+    })
+    video.addEventListener('volumechange', () => setIcon(mute, video.muted ? 'muted' : 'sound', video.muted ? 'Unmute' : 'Mute'))
+    big.addEventListener('click', () => (S.lightbox?.player === p ? closeLightbox() : openVideoBig(p)))
+    p.bigBtn = big
+    video.addEventListener('play', () => setIcon(play, 'pause', 'Pause'))
+    video.addEventListener('pause', () => setIcon(play, 'play', 'Play'))
+    kids.push(h('div', { class: 'vctl' }, scrub, h('div', { class: 'vrow' }, play, time, h('span', { class: 'grow' }), rate, mute, big)))
+  }
+  p.el = h('div', { class: `cell player${gif ? ' gif' : ''} paused`, tabindex: gif ? null : '0', role: 'group', 'aria-label': gif ? 'GIF' : 'Video player' }, kids)
+  // Nothing in the player opens the post.
+  p.el.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (e.target === video || e.target === p.el || e.target.closest('.vplay')) toggleVideo(p)
+  })
+  p.el.addEventListener('keydown', (e) => {
+    if (e.target.closest('input')) return
+    if (e.key === ' ' || e.key === 'k' || e.key === 'K') {
+      e.preventDefault()
+      e.stopPropagation()
+      toggleVideo(p)
+    }
+  })
+  video.addEventListener('play', () => {
+    p.el.classList.remove('paused', 'ended')
+    p.outOfView = false
+    // One video at a time (GIFs loop on their own, muted).
+    if (!gif) for (const o of players.values()) if (o !== p && !o.gif && !o.video.paused) o.video.pause()
+  })
+  video.addEventListener('pause', () => p.el.classList.add('paused'))
+  video.addEventListener('ended', () => p.el.classList.add('ended'))
+  video.addEventListener('error', () => p.state === 'ready' && playerError(p, 'Cannot play'))
+  players.set(slot, p)
+  inView.observe(p.el)
+  return p
+}
+
+function playerError(p, text) {
+  p.state = 'error'
+  p.el.classList.remove('loading')
+  p.el.classList.add('failed')
+  p.err.replaceChildren(
+    h('span', null, `${text}:`),
+    h('button', { type: 'button', class: 'link-btn', onclick: (e) => (e.stopPropagation(), open(p.post.url)) }, 'Open on X')
+  )
+}
+
+/** A click on a poster (or a GIF coming into view): the player takes the cell, the video loads, then plays. */
+function startPlayer(slot, post, m, cell) {
+  let p = players.get(slot)
+  if (!p) p = makePlayer(slot, post, m)
+  if (cell?.isConnected) {
+    cell.replaceWith(p.el)
+    placed.add(slot)
+    if (!p.gif) p.el.focus({ preventScroll: true })
+  }
+  if (p.state === 'ready') return toggleVideo(p)
+  if (p.state === 'loading') return
+  p.state = 'loading'
+  p.el.classList.remove('failed')
+  p.el.classList.add('loading')
+  p.err.replaceChildren()
+  showProgress(m.video.key)
+  loadVideo(m.video).then(
+    (url) => {
+      // Let go meanwhile: the blob goes back.
+      if (players.get(slot) !== p) return dropBlob(m.video.key)
+      p.blobKey = m.video.key
+      p.state = 'ready'
+      p.el.classList.remove('loading')
+      p.el.classList.add('ready')
+      p.video.src = url
+      p.video.playbackRate = p.rate
+      // A play the person asked for; GIFs only while in view.
+      if (!p.gif || p.el.isConnected) void playNow(p)
+    },
+    (e) => {
+      if (players.get(slot) !== p) return
+      p.tooBig = e?.code === 'too_large'
+      playerError(p, p.tooBig ? 'Too big to play here' : 'Cannot play')
+    }
+  )
+}
+
+/** Plays; if the frame refuses sound without a fresh click, it plays muted (the button turns sound on). */
+async function playNow(p) {
+  try {
+    await p.video.play()
+  } catch (e) {
+    if (e?.name !== 'NotAllowedError' || p.video.muted) return
+    p.video.muted = true
+    await p.video.play().catch(() => undefined)
+  }
+}
+
+function toggleVideo(p) {
+  // A failed load is tried again on a click (a video too big for the panel is not).
+  if (p.state === 'error') return p.tooBig ? undefined : startPlayer(p.slot, p.post, p.m, null)
+  if (p.state !== 'ready') return startPlayer(p.slot, p.post, p.m, null)
+  if (p.video.paused || p.video.ended) void playNow(p)
+  else p.video.pause()
+}
+
+function openVideoBig(p) {
+  S.lightbox = { photos: [], at: 0, player: p }
+  lightboxOpener = p.el
+  p.el.classList.add('big')
+  p.el.style.aspectRatio = String(Math.min(Math.max(p.m.width / p.m.height, 0.5), 2.4))
+  setIcon(p.bigBtn, 'shrink', 'Back to the post')
+  render()
+  p.el.focus({ preventScroll: true })
+}
+
+/** After a render: players not drawn are let go (their video stops, their blob goes back). */
+function sweepPlayers() {
+  for (const [slot, p] of players) {
+    if (placed.has(slot) || S.lightbox?.player === p) continue
+    p.video.pause()
+    p.video.removeAttribute('src')
+    p.video.load()
+    inView.unobserve(p.el)
+    players.delete(slot)
+    if (p.blobKey) dropBlob(p.blobKey)
+  }
+}
+
+/** GIFs load once their card has been in view a moment, never for a card scrolled past. */
+const gifTimers = new Map()
+const gifWatch = new IntersectionObserver(
+  (entries) => {
+    for (const e of entries) {
+      const slot = e.target.dataset.gifSlot
+      if (!slot) continue
+      if (!e.isIntersecting) {
+        clearTimeout(gifTimers.get(slot))
+        gifTimers.delete(slot)
+        continue
+      }
+      if (gifTimers.has(slot)) continue
+      gifTimers.set(
+        slot,
+        setTimeout(() => {
+          gifTimers.delete(slot)
+          const cell = document.querySelector(`[data-gif-slot="${CSS.escape(slot)}"]`)
+          const found = cell && findMedia(slot)
+          if (found) startPlayer(slot, found.post, found.m, cell)
+        }, GIF_DWELL_MS)
+      )
+    }
+  },
+  { threshold: 0.5 }
+)
+
+/** The post and media of a place (`f|key|i`, `d|key|i`, `fq<key>|key|i`). */
+function findMedia(slot) {
+  const [, key, i] = slot.split('|')
+  for (const list of allLists())
+    for (const p of list)
+      for (const q of [p, p.quoted]) if (q && q.key === key && q.media[Number(i)]?.video) return { post: q, m: q.media[Number(i)] }
+  return null
+}
+
+function watchVideos() {
+  gifWatch.disconnect()
+  for (const cell of document.querySelectorAll('[data-gif-slot]')) gifWatch.observe(cell)
+}
+
 // ---------- loading ----------
 
 async function loadAuth() {
@@ -314,9 +658,12 @@ async function showNew() {
   }
 }
 
+/** Refresh (the button, or a pull at the top): newer posts a check found come on top; else X is read again. */
 function refresh() {
-  S.feeds[tab()].checkedAt = Date.now()
-  void loadFeed(tab(), true)
+  const f = S.feeds[tab()]
+  f.checkedAt = Date.now()
+  if (f.newCount > 0 && !f.error) void showNew()
+  else void loadFeed(tab(), true)
 }
 
 function switchTab(t) {
@@ -603,7 +950,11 @@ function textView(post) {
   )
 }
 
-function mediaView(post, small = false) {
+/**
+ * The pictures, videos and GIFs of a post. `place` tells copies of one post apart (feed, the open
+ * post, a quote): each has its own player, whose element lives across renders.
+ */
+function mediaView(post, small = false, place = 'f') {
   const n = post.media.length
   if (!n) return null
   const one = n === 1 ? post.media[0] : null
@@ -614,15 +965,25 @@ function mediaView(post, small = false) {
     { class: `media n${n}${small ? ' small' : ''}`, style: `aspect-ratio: ${ratio}` },
     post.media.map((m, i) => {
       const moving = m.kind !== 'photo'
+      const slot = `${place}|${post.key}|${i}`
+      const playable = moving && m.video
+      const player = playable ? players.get(slot) : null
+      if (player && !placed.has(slot)) {
+        placed.add(slot)
+        // Shown big in the lightbox: here only its poster until it comes back.
+        if (S.lightbox?.player !== player) return player.el
+      }
       return h(
         'button',
         {
           type: 'button',
           class: 'cell',
-          'aria-label': moving ? (m.kind === 'gif' ? 'GIF: open the post on X' : 'Video: open the post on X') : m.alt ? `Picture: ${m.alt}` : 'Picture: open it larger',
+          'data-gif-slot': playable && m.kind === 'gif' && !player ? slot : null,
+          'aria-label': playable ? (m.kind === 'gif' ? 'GIF: play' : 'Video: play') : moving ? (m.kind === 'gif' ? 'GIF: open the post on X' : 'Video: open the post on X') : m.alt ? `Picture: ${m.alt}` : 'Picture: open it larger',
           onclick: (e) => {
             e.stopPropagation()
-            if (moving) open(post.url)
+            if (playable) startPlayer(slot, post, m, e.currentTarget)
+            else if (moving) open(post.url)
             else openLightbox(post, i, e.currentTarget)
           }
         },
@@ -635,7 +996,7 @@ function mediaView(post, small = false) {
   )
 }
 
-function quoteView(post) {
+function quoteView(post, place = 'f') {
   if (post.quoted) {
     const q = post.quoted
     return h(
@@ -643,7 +1004,7 @@ function quoteView(post) {
       { class: 'quote', role: 'link', tabindex: '0', onclick: (e) => (e.stopPropagation(), clickedPost(e, q)), onkeydown: (e) => e.key === 'Enter' && (e.stopPropagation(), void openDetail(q.id)) },
       h('div', { class: 'qhead' }, avatar(q.author, 'xs'), h('span', { class: 'name' }, q.author.name), badge(q.author.verified), h('span', { class: 'muted handle' }, '@' + q.author.handle), h('span', { class: 'muted' }, ' · ', L.ago(q.createdAt))),
       q.segments.length ? textView(q) : null,
-      mediaView(q, true)
+      mediaView(q, true, `${place}q${post.key}`)
     )
   }
   if (post.quotedUnavailable) return h('div', { class: 'quote gone' }, 'This post is unavailable.')
@@ -652,7 +1013,7 @@ function quoteView(post) {
 
 /** A click on the card (not on a link, a button or selected text) opens the post. */
 function clickedPost(e, post) {
-  if (e.target.closest('a, button, .menu')) return
+  if (e.target.closest('a, button, .menu, .player')) return
   if (String(document.getSelection?.() ?? '').length) return
   void openDetail(post.id)
 }
@@ -688,8 +1049,8 @@ function postView(post, opts = {}) {
       ? h('div', { class: 'muted replying' }, 'Replying to ', post.replyingTo.map((x, i) => [i ? ' ' : '', h('a', { class: 'mention', href: L.profileUrl(x), onclick: (e) => (e.preventDefault(), e.stopPropagation(), open(L.profileUrl(x))) }, '@' + x)]))
       : null,
     post.segments.length ? textView(post) : null,
-    mediaView(post),
-    quoteView(post),
+    mediaView(post, false, opts.place || 'f'),
+    quoteView(post, opts.place || 'f'),
     opts.focal
       ? h(
           'div',
@@ -756,7 +1117,13 @@ function header() {
         ['following', 'Following']
       ].map(([t, label]) => h('button', { type: 'button', role: 'tab', class: 'tab' + (tab() === t ? ' on' : ''), 'aria-selected': String(tab() === t), onclick: () => switchTab(t) }, h('span', null, label)))
     ),
-    h('button', { type: 'button', class: 'icon-btn' + (f.loading ? ' spin' : ''), title: 'Refresh', 'aria-label': 'Refresh', disabled: f.loading, onclick: refresh }, icon('refresh', 17))
+    h(
+      'button',
+      { type: 'button', class: 'icon-btn refresh' + (f.loading ? ' spin' : ''), title: f.newCount > 0 ? `${L.newPosts(f.newCount)}: refresh` : 'Refresh', 'aria-label': f.newCount > 0 ? `${L.newPosts(f.newCount)}: refresh` : 'Refresh', disabled: f.loading, onclick: refresh },
+      icon('refresh', 17),
+      // Newer posts are there: a small dot, nothing over the feed.
+      f.newCount > 0 ? h('span', { class: 'new-dot', 'aria-hidden': 'true' }) : null
+    )
   )
 }
 
@@ -773,7 +1140,7 @@ function feedView() {
   if (f.loading && !f.posts.length) body.push(h('div', { class: 'loading' }, h('span', { class: 'spinner' }), 'Loading posts…'))
   if (f.error && !f.posts.length) body.push(h('div', { class: 'callout danger' }, icon('warn', 15), h('span', null, f.error), h('button', { type: 'button', class: 'btn small', onclick: () => ((f.error = null), void loadFeed()) }, 'Try again')))
   if (!f.loading && f.loaded && !f.posts.length && !f.error) body.push(h('div', { class: 'empty muted' }, tab() === 'following' ? 'Nothing here yet: posts from the people you follow show here.' : 'No posts yet.'))
-  body.push(postList(f.posts))
+  body.push(postList(f.posts, { place: 'f' }))
   if (f.posts.length) {
     if (f.error && !f.loadingMore)
       body.push(h('div', { class: 'callout danger' }, icon('warn', 15), h('span', null, f.error), h('button', { type: 'button', class: 'btn small', onclick: () => ((f.error = null), f.errorFrom === 'refresh' ? refresh() : void loadMore()) }, 'Try again')))
@@ -792,10 +1159,10 @@ function detailView() {
   if (d?.error) body.push(h('div', { class: 'callout danger' }, icon('warn', 15), h('span', null, d.error), h('button', { type: 'button', class: 'btn small', onclick: () => void loadDetail(d.id, true) }, 'Try again')))
   if (d?.data) {
     const anc = d.data.ancestors
-    body.push(anc.map((p, i) => postView(p, { lineAbove: i > 0, lineBelow: true, inThread: i > 0 })))
-    body.push(postView(post, { focal: true }))
+    body.push(anc.map((p, i) => postView(p, { lineAbove: i > 0, lineBelow: true, inThread: i > 0, place: 'd' })))
+    body.push(postView(post, { focal: true, place: 'd' }))
     body.push(h('div', { class: 'replies-h muted' }, d.data.replies.length ? 'Replies' : 'No replies yet.'))
-    body.push(postList(d.data.replies))
+    body.push(postList(d.data.replies, { place: 'd' }))
     if (d.data.hasMore) body.push(h('button', { type: 'button', class: 'btn more', disabled: d.loadingMore, onclick: () => void moreReplies() }, d.loadingMore ? 'Loading…' : 'Show more replies'))
   }
   return h(
@@ -828,6 +1195,12 @@ function openLightbox(post, index, opener) {
 }
 
 function closeLightbox() {
+  const p = S.lightbox?.player
+  if (p) {
+    p.el.classList.remove('big')
+    p.el.style.aspectRatio = ''
+    setIcon(p.bigBtn, 'expand', 'Full size')
+  }
   S.lightbox = null
   render()
   if (lightboxOpener?.isConnected) lightboxOpener.focus()
@@ -836,6 +1209,7 @@ function closeLightbox() {
 
 function stepLightbox(by) {
   const lb = S.lightbox
+  if (lb?.player) return
   if (!lb || lb.photos.length < 2) return
   lb.at = (lb.at + by + lb.photos.length) % lb.photos.length
   render()
@@ -843,6 +1217,13 @@ function stepLightbox(by) {
 
 function lightboxView() {
   const lb = S.lightbox
+  if (lb.player)
+    return h(
+      'div',
+      { class: 'lightbox video', role: 'dialog', 'aria-label': 'Video', onclick: (e) => e.target === e.currentTarget && closeLightbox() },
+      h('button', { type: 'button', class: 'close icon-btn', 'aria-label': 'Close (Esc)', title: 'Close (Esc)', onclick: closeLightbox }, icon('close', 20)),
+      lb.player.el
+    )
   const m = lb.photos[lb.at]
   const full = pics.get(m.full)
   // The small copy shows until the big one is in.
@@ -940,13 +1321,18 @@ function render() {
   const detailScroll = dbody?.scrollTop ?? null
   const focusKey = document.activeElement?.closest?.('article.post')?.dataset.key ?? null
   const focusLabel = document.activeElement?.getAttribute?.('aria-label') ?? null
+  // A focused player keeps the focus (its element moves into the new screen).
+  const focusPlayer = [...players.values()].find((p) => p.el.contains(document.activeElement))
+  placed = new Set()
   root.replaceChildren()
   if (!S.auth) {
     root.append(h('div', { class: 'loading full' }, h('span', { class: 'spinner' })))
+    sweepPlayers()
     return
   }
   if (!S.auth.connected) {
     root.append(setupScreen())
+    sweepPlayers()
     return
   }
   const f = feed()
@@ -956,7 +1342,7 @@ function render() {
       { class: 'app' + (S.detail ? ' covered' : '') },
       header(),
       pausedBanner(),
-      h('div', { class: 'feed-wrap' }, f.newCount > 0 ? h('button', { type: 'button', class: 'pill', onclick: () => void showNew() }, icon('up', 14), L.newPosts(f.newCount)) : null, feedView())
+      h('div', { class: 'feed-wrap' }, feedView())
     ),
     S.detail ? detailView() : null,
     S.lightbox ? lightboxView() : null,
@@ -977,10 +1363,22 @@ function render() {
     const target = (focusLabel && [...(card?.querySelectorAll('[aria-label]') ?? [])].find((x) => x.getAttribute('aria-label') === focusLabel)) || card
     target?.focus({ preventScroll: true })
   }
+  if (focusPlayer?.el.isConnected) focusPlayer.el.focus({ preventScroll: true })
+  sweepPlayers()
   watchPics()
+  watchVideos()
 }
 
 // ---------- start ----------
+
+// A video download under way (any panel's ask): its players' rings move.
+orca.plugin.on('video.progress', ({ key, loaded, total }) => {
+  const l = videoLoads.get(key)
+  if (!l || l.pieces) return
+  l.loaded = loaded
+  l.total = total
+  showProgress(key)
+})
 
 // A Log in with X ended (on done, auth.changed came first).
 orca.plugin.on('login.state', ({ state, error }) => {
@@ -1044,7 +1442,7 @@ if (S.auth?.connected) {
     S.detail = { id: openId(), data: null, loading: true, error: null, loadingMore: false }
     void loadDetail(openId())
   }
-  // An old list: look for newer posts now (the pill), never replace it unasked.
+  // An old list: look for newer posts now (the dot on Refresh), never replace it unasked.
   const f = feed()
   if (f.loadedAt && Date.now() - f.loadedAt > CHECK_MS) {
     f.checkedAt = 0

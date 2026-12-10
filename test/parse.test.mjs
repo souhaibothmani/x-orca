@@ -59,7 +59,8 @@ test('four photos: the media link is not in the text; small and medium sizes; ol
     width: 1200,
     height: 800,
     alt: 'Workbench, view 1',
-    durationMs: null
+    durationMs: null,
+    video: null
   })
   assert.equal(p.media[1].height, 1200)
   assert.equal(p.author.name, 'Tobin Ashford')
@@ -77,6 +78,8 @@ test('a repost: the original post, with who reposted it; the key stays the repos
   assert.equal(p.media[0].kind, 'video')
   assert.equal(p.media[0].durationMs, 42500)
   assert.equal(p.media[0].thumb, 'https://pbs.twimg.com/amplify_video_thumb/7101/img/FakeVideoThumb?format=jpg&name=small')
+  // The MP4 at or under 1.2 Mbps, never the m3u8 stream; keyed by media id and bitrate.
+  assert.deepEqual(p.media[0].video, { key: '7101-832000', url: 'https://video.twimg.com/amplify_video/7101/vid/avc1/640x360/fake360.mp4?tag=14' })
   assert.equal(p.likeCount, 210)
 })
 
@@ -117,6 +120,7 @@ test('a post behind visibility results; a GIF; no view count', () => {
   const p = parseTimeline(fixture('foryou')).posts[8]
   assert.equal(p.id, '1011')
   assert.equal(p.media[0].kind, 'gif')
+  assert.deepEqual(p.media[0].video, { key: '7201-0', url: 'https://video.twimg.com/tweet_video/FakeGif1.mp4' })
   assert.equal(p.viewCount, null)
   assert.equal(text(p), 'Me today')
 })

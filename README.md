@@ -17,22 +17,28 @@ watch: the panel never posts, replies or sends messages. The only things it chan
    before it keeps them.
 2. **Feed** with the two tabs of x.com: **For you** and **Following** (newest first). Scroll down
    for more (pages of 20, up to 300 posts per tab: then "Open X for more"). Refresh with the
-   button, or pull down past the top with the trackpad or wheel. A blue **"N new posts"** pill
-   shows when newer posts are there; a click puts them on top. The tab, the scroll position and an
+   button, or pull down past the top with the trackpad or wheel. When newer posts are there, a
+   small blue **dot** shows on the Refresh button ("N new posts: refresh"); Refresh (or a pull)
+   puts them on top. Nothing floats over the feed. The tab, the scroll position and an
    open post are kept when you switch to another panel and back, and across restarts.
 3. **Posts as X draws them**: picture, name, verified mark (blue, gold for organizations, grey for
    governments), @handle, age ("5m"); the text with links (t.co already expanded), @mentions,
    #hashtags and $cashtags; 1 to 4 pictures in X's grid (a click opens them big; arrows move, Esc
-   closes); videos and GIFs as their poster with a play mark (a click opens the post on X: the
-   panel does not play X's videos); a quoted post as a card inside; "Name reposted"; "Replying
+   closes); videos play in the card (see **Videos and GIFs**); a quoted post as a card inside; "Name reposted"; "Replying
    to"; reply, repost, like, view and bookmark counts; long posts whole.
 4. **Actions**: **like** and **save** (bookmark) toggle at once and go back if X refuses (with a
    note). **Repost** asks first (Repost or Undo repost, or Open on X). **Share**: Copy link, or
    Open on X. Every link asks where to open it: in Orca's browser or in yours ("Always" stops the
    question; Alt + click asks again).
-5. **A post**: a click on a post opens its thread above it and its replies below (X's order),
+5. **Videos and GIFs**: a click on play downloads the video (a ring with the percent), then it
+   plays in the card, with sound. On hover: a thin scrubber, time and duration, speed (1×, 1.5×,
+   2×), mute (remembered), and full size (the lightbox). Space or `k` plays and pauses the focused
+   video. One video plays at a time, and a video scrolled out of view pauses. GIFs load by
+   themselves once their card has been in view for a moment, then loop, muted, without controls.
+   A video that cannot play says "Cannot play: Open on X" (over 80 MB: "Too big to play here").
+6. **A post**: a click on a post opens its thread above it and its replies below (X's order),
    with "Show more replies". Read only: replying is done on X.
-6. **Account**: your picture at the top left: open your profile on X, or **Sign out** (forgets the
+7. **Account**: your picture at the top left: open your profile on X, or **Sign out** (forgets the
    cookies and every kept post on this computer; it does not sign you out of x.com).
 
 ## Set up: Log in with X
@@ -95,6 +101,12 @@ To lower the risk of a block, the plugin asks X for as little as it can:
   blocked you) is just a failed action: a note, and the session stays.
 - Pictures come from `pbs.twimg.com` (X's picture server, no cookies sent), only when they come
   near the view.
+- Videos come from `video.twimg.com` (X's public video server, no cookie and no X header sent),
+  only on a click (GIFs: after a moment in view). X streams its videos (HLS); the plugin takes the
+  plain MP4 that X also lists, the highest one at or under 1.2 Mbps (480p on most posts: X's 720p
+  is about 2.2 Mbps), or the smallest when none is that small. They are kept on disk in the OS's
+  cache folder (macOS `~/Library/Caches/x-orca/videos`, Linux `~/.cache/x-orca/videos`), at most
+  500 MB, the least recently played deleted first, so a second play reads nothing from X.
 
 ## Update (keeps your account)
 
@@ -154,6 +166,9 @@ public app page, read once an hour; when that breaks, update that library the sa
 - `src/login.ts`: Log in with X: finds a Chromium browser, runs it on a temporary profile and reads
   x.com's two cookies over the DevTools protocol (Node's own WebSocket, no dependency). Adapted from
   slack-orca's `src/session.ts`.
+- `src/video.ts`: videos and GIFs: the MP4 picked, the download from `video.twimg.com` (one per
+  video, even when asked twice), the disk cache, and the pieces (600 KiB, base64) the panel reads
+  into a Blob it plays from a `blob:` URL (Orca's panel CSP allows `media-src blob:`).
 - `src/xclient.ts`: the one door to X: the headers x.com sends, one request at a time, the
   transaction id, and X's refusals as clear errors (stop, wait, or "X changed its site").
 - `src/endpoints.ts`: every X address; query ids and flags from rettiwt-api, `OVERRIDES` on top.
@@ -185,7 +200,8 @@ CHROME=/path/to/chrome-headless-shell node dev/check.mjs out/   # the real panel
 
 `dev/check.mjs` needs `playwright-core` next to it (`npm i --no-save playwright-core`). The test
 answers in `test/fixtures` are written by hand in the shape of X's GraphQL answers; every person,
-handle, post and picture in `test/` and `dev/` is invented.
+handle, post and picture in `test/` and `dev/` is invented. The two clips in `dev/media` are ffmpeg's
+test patterns (`testsrc2` with a sine tone, and `testsrc`), a few seconds each.
 
 ## Licence
 

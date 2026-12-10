@@ -3,6 +3,7 @@
 // read here is defensive: a missing piece leaves the post out or the field empty, never a throw.
 // Pure functions, tested on hand-written answers in test/fixtures (invented people only).
 import type { Author, Media, Me, Post, Segment, Verified } from './protocol'
+import { pickVariant } from './video.ts'
 
 // X's JSON is deep and loosely typed; `any` here is read with optional chaining everywhere.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -74,7 +75,10 @@ export function toMedia(list: Raw): Media[] {
     const kind = m.type === 'video' ? 'video' : m.type === 'animated_gif' ? 'gif' : 'photo'
     const w = num(m.original_info?.width) || num(m.sizes?.large?.w) || 1
     const h = num(m.original_info?.height) || num(m.sizes?.large?.h) || 1
-    out.push({ kind, thumb: sized(src, 'small'), full: sized(src, 'medium'), width: w, height: h, alt: s(m.ext_alt_text), durationMs: num(m.video_info?.duration_millis) || null })
+    const variant = kind === 'photo' ? null : pickVariant(m.video_info?.variants)
+    const id = s(m.id_str)
+    const video = variant && id && /^[0-9]{1,25}$/.test(id) ? { key: `${id}-${Math.max(0, Math.floor(variant.bitrate))}`, url: variant.url } : null
+    out.push({ kind, thumb: sized(src, 'small'), full: sized(src, 'medium'), width: w, height: h, alt: s(m.ext_alt_text), durationMs: num(m.video_info?.duration_millis) || null, video })
   }
   return out.slice(0, 4)
 }

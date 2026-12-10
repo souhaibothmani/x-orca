@@ -586,6 +586,21 @@
                      {
                       "content_type": "application/x-mpegURL",
                       "url": "https://video.twimg.com/amplify_video/7101/pl/fake.m3u8"
+                     },
+                     {
+                      "bitrate": 2176000,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/amplify_video/7101/vid/avc1/1280x720/fake720.mp4?tag=14"
+                     },
+                     {
+                      "bitrate": 288000,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/amplify_video/7101/vid/avc1/480x270/fake270.mp4?tag=14"
+                     },
+                     {
+                      "bitrate": 832000,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/amplify_video/7101/vid/avc1/640x360/fake360.mp4?tag=14"
                      }
                     ]
                    }
@@ -1593,7 +1608,13 @@
                    16,
                    9
                   ],
-                  "variants": []
+                  "variants": [
+                     {
+                      "bitrate": 0,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/tweet_video/FakeGif1.mp4"
+                     }
+                    ]
                  }
                 }
                ]

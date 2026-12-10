@@ -1,12 +1,17 @@
 // src/worker.ts's activate(orca) over a fake Orca host and a fake X behind fetch (the answers are
 // the hand-written fixtures). Invented accounts and cookie values only.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { beforeEach, test } from 'node:test'
-import activate, { CHECK_MIN_MS, LOGIN_MS, cut, deactivate, isCookieValue, useLogin, useTestClient } from '../src/worker.ts'
+import activate, { CHECK_MIN_MS, LOGIN_MS, cut, deactivate, isCookieValue, useLogin, useTestClient, useVideoCache } from '../src/worker.ts'
 import { endpoints, toCall } from '../src/endpoints.ts'
 
 useTestClient(true)
+const VIDEO_DIR = mkdtempSync(join(tmpdir(), 'x-orca-worker-video-'))
+useVideoCache({ dir: VIDEO_DIR })
+process.on('exit', () => rmSync(VIDEO_DIR, { recursive: true, force: true }))
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'))
 const TOKEN = 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0'
@@ -24,6 +29,11 @@ function fakeX() {
     const u = new URL(String(url))
     const headers = init.headers ?? {}
     const json = (v, status = 200, extra = {}) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...extra } })
+    if (u.hostname === 'video.twimg.com') {
+      calls.push({ op: 'video', url: String(url), headers })
+      const n = 700 * 1024
+      return new Response(new Uint8Array(n).fill(7), { status: 200, headers: { 'content-type': 'video/mp4', 'content-length': String(n) } })
+    }
     if (u.hostname === 'pbs.twimg.com') {
       calls.push({ op: 'image', url: String(url) })
       const img = x.images[u.pathname + u.search] ?? { bytes: 1000, type: 'image/jpeg' }
@@ -512,4 +522,25 @@ test('login: Orca stopping the worker closes the login\'s browser first', async 
   } finally {
     useLogin(null)
   }
+})
+
+test('video: only video.twimg.com, downloaded without cookies, progress posted, read back in pieces', async () => {
+  const o = await connected()
+  const url = 'https://video.twimg.com/amplify_video/7101/vid/avc1/640x360/fake360.mp4?tag=14'
+  await assert.rejects(o.ask('video.fetch', { key: '7101-832000', url: 'https://pbs.twimg.com/media/a.mp4' }), { code: 'invalid_params' })
+  await assert.rejects(o.ask('video.fetch', { key: '../7101', url }), { code: 'invalid_params' })
+  const meta = await o.ask('video.fetch', { key: '7101-832000', url })
+  assert.equal(meta.size, 700 * 1024)
+  assert.equal(meta.pieces, 2)
+  assert.equal(meta.type, 'video/mp4')
+  const v = calls.filter((c) => c.op === 'video')
+  assert.equal(v.length, 1)
+  assert.ok(!JSON.stringify(v[0].headers).includes(TOKEN) && !JSON.stringify(v[0].headers).includes(CT0) && !('authorization' in v[0].headers), 'no cookie or bearer to the video server')
+  assert.ok(o.posts.some((p) => p.event === 'video.progress' && p.payload.key === '7101-832000' && p.payload.loaded === meta.size))
+  const a = await o.ask('video.piece', { name: meta.name, index: 0 })
+  const b = await o.ask('video.piece', { name: meta.name, index: 1 })
+  assert.equal(Buffer.from(a.data, 'base64').length + Buffer.from(b.data, 'base64').length, meta.size)
+  assert.ok(a.data.length < 1024 * 1024, 'a piece stays under the 1 MiB answer cap')
+  await o.ask('video.fetch', { key: '7101-832000', url })
+  assert.equal(calls.filter((c) => c.op === 'video').length, 1, 'the second play comes from the cache')
 })

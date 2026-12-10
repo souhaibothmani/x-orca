@@ -34,6 +34,8 @@ export type Media = {
   height: number
   alt: string | null
   durationMs: number | null
+  /** Video and GIF: the MP4 the panel plays (src/video.ts pickVariant), and its cache key; else null. */
+  video: { key: string; url: string } | null
 }
 
 export type Post = {
@@ -125,6 +127,10 @@ export type Requests = {
   'post.bookmark': { input: { id: string; on: boolean }; output: { ok: true } }
   'media.get': { input: { url: string }; output: { dataUrl: string } }
   'link.orca': { input: { url: string }; output: { ok: true } }
+  /** Downloads a video or GIF into the disk cache (progress comes as video.progress); `name` is read with video.piece. */
+  'video.fetch': { input: { key: string; url: string }; output: { name: string; size: number; pieces: number; type: 'video/mp4' } }
+  /** One piece (600 KiB, base64) of a cached video. */
+  'video.piece': { input: { name: string; index: number }; output: { data: string } }
 }
 
 /** Worker → panel events. */
@@ -132,4 +138,6 @@ export type Events = {
   'auth.changed': AuthStatus
   /** A Log in with X ended: `done` (auth.changed came first), `failed` with why, or `cancelled`. */
   'login.state': { state: 'done' | 'failed' | 'cancelled'; error?: string }
+  /** A video download under way: bytes so far, and the size (0 when X did not say). */
+  'video.progress': { key: string; loaded: number; total: number }
 }

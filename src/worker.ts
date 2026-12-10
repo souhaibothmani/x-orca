@@ -3,11 +3,13 @@
 // storage, and answers the panel. It never polls on its own: the panel asks for a "new posts"
 // check while it is visible, and the worker refuses checks closer than CHECK_MIN_MS.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { endpoints } from './endpoints.ts'
+import { USER_AGENT, endpoints } from './endpoints.ts'
 import type { Call } from './endpoints.ts'
 import { browserLogin, clearOldProfiles, findBrowser } from './login.ts'
 import type { Browser, LoginOptions } from './login.ts'
 import { openInOrca } from './notify.ts'
+import { PIECE, createVideoCache, isVideoKey, isVideoUrl } from './video.ts'
+import type { CacheOptions } from './video.ts'
 import { parseTimeline, toMe } from './parse.ts'
 import type { AuthStatus, Detail, Feed, Me, Post, Tab } from './protocol'
 import { ALREADY_CODES, createClient, isCookieValue } from './xclient.ts'
@@ -108,6 +110,12 @@ export function useLogin(fake: LoginKit | null): void {
   loginKit = fake ?? realLogin
 }
 
+/** Tests: the video cache in a folder of their own, with a fake download. */
+let videoOptions: CacheOptions = {}
+export function useVideoCache(o: CacheOptions | null): void {
+  videoOptions = o ?? {}
+}
+
 /** Tests: no pause between requests, no transaction id. */
 let testing: { gapMs: number; transactionId: (m: string, p: string) => Promise<string | null> } | null = null
 export function useTestClient(on: boolean): void {
@@ -117,6 +125,9 @@ export function useTestClient(on: boolean): void {
 export default function activate(orca: OrcaWorkerApi): void {
   // A login profile left by an earlier worker (Orca stopped it mid-cleanup) is deleted.
   void clearOldProfiles().catch(() => undefined)
+  // Videos: half-written files go, and the cache is brought under its cap.
+  const videos = createVideoCache({ userAgent: USER_AGENT, ...videoOptions })
+  void videos.clean().catch(() => undefined)
   const serve = ((name: string, fn: (input: never) => unknown) =>
     orca.panels.handle(name as never, (async (input: never) => {
       try {
@@ -671,6 +682,29 @@ export default function activate(orca: OrcaWorkerApi): void {
     const result = await status()
     orca.panels.post('auth.changed', result)
     return result
+  })
+
+  // ---------- videos and GIFs (src/video.ts) ----------
+
+  serve('video.fetch', async (input) => {
+    const { key, url } = input
+    if (!isVideoKey(key) || !isVideoUrl(url)) throw fail('invalid_params', 'Not an X video.')
+    // Progress at most every 150 ms per ask (each panel draws its own ring).
+    let last = 0
+    const got = await videos.get(key, url, (loaded, total) => {
+      const now = Date.now()
+      if (now - last < 150 && loaded !== total) return
+      last = now
+      orca.panels.post('video.progress', { key, loaded, total })
+    })
+    return { name: got.name, size: got.size, pieces: Math.ceil(got.size / PIECE), type: 'video/mp4' as const }
+  })
+
+  serve('video.piece', async (input) => {
+    const index = input.index
+    if (typeof input.name !== 'string' || typeof index !== 'number') throw fail('invalid_params', 'Unknown video.')
+    const { data } = await videos.piece(input.name, index)
+    return { data }
   })
 
   serve('link.orca', async (input) => {

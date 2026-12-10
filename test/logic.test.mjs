@@ -58,3 +58,10 @@ test('pages without a post twice; the scroll anchor', () => {
   assert.deepEqual(L.anchorOf(cards, 120), { key: 'b', offset: -20 })
   assert.equal(L.anchorOf(cards, 500), null)
 })
+
+test('sizes for a video loading without a known size', () => {
+  assert.equal(L.size(0), '1 KB')
+  assert.equal(L.size(850 * 1024), '850 KB')
+  assert.equal(L.size(2.44 * 1024 * 1024), '2.4 MB')
+  assert.equal(L.size(42 * 1024 * 1024), '42 MB')
+})
