@@ -114,7 +114,7 @@ export type Requests = {
   /** Opens a browser on X's login page; the answer names it ('' when cancelled first), the end comes as login.state. */
   'auth.login': { input: Record<string, never>; output: { browser: string } }
   /** Stops a login under way (its browser closes). */
-  'auth.cancelLogin': { input: Record<string, never>; output: { ok: true } }
+  'auth.cancelLogin': { input: Record<string, never>; output: { ok: true; closing: boolean } }
   'auth.signout': { input: Record<string, never>; output: AuthStatus }
   'feed.get': { input: { tab: Tab; fresh?: boolean }; output: Feed }
   'feed.more': { input: { tab: Tab }; output: { posts: Post[]; hasMore: boolean } }

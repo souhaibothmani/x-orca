@@ -6,7 +6,7 @@
 //   #nobrowser  Log in with X finds no Chromium browser
 // Log in with X waits until the check calls window.__finishLogin() (or __failLogin(text)).
 // Videos: dev/media/*.mp4 (made with ffmpeg's test patterns), "downloaded" with progress, read in
-// pieces as the worker serves them. window.__holdVideo = true stops a download at 40 % until
+// pieces as the worker serves them. window.__holdVideo = true stops a video (not a GIF) at 40 % until
 // window.__releaseVideo(); window.__videoFail = 'too_large' (or 'action_failed') fails the next one.
 const hash = location.hash
 const light = hash.includes('light')
@@ -125,10 +125,12 @@ const answers = {
     return { browser: state.login }
   },
   'auth.cancelLogin': () => {
-    if (state.login) setTimeout(() => window.__emit('login.state', { state: 'cancelled' }), 10)
+    const closing = !!state.login
+    // The browser takes a moment to close.
+    if (closing) setTimeout(() => window.__emit('login.state', { state: 'cancelled' }), 400)
     state.login = null
     sessionStorage.removeItem('mock.login')
-    return { ok: true }
+    return { ok: true, closing }
   },
   'auth.signout': () => ((state.connected = false), auth()),
   'feed.get': ({ tab, fresh }) => {
@@ -170,7 +172,7 @@ const answers = {
     const bytes = new Uint8Array(await (await fetch(url.includes('gif') ? 'media/gif.mp4' : 'media/clip.mp4')).arrayBuffer())
     // The download, in steps, as the worker reports it.
     for (let i = 1; i <= 10; i++) {
-      if (i === 5 && window.__holdVideo) await new Promise((r) => (window.__releaseVideo = r))
+      if (i === 5 && window.__holdVideo && !url.includes('gif')) await new Promise((r) => (window.__releaseVideo = r))
       await new Promise((r) => setTimeout(r, url.includes('gif') ? 5 : 40))
       window.__emit('video.progress', { key, loaded: Math.round((bytes.length * (i - 1)) / 10), total: bytes.length })
     }

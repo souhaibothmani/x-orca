@@ -448,8 +448,9 @@ test('login: no browser, no keychain, a cancel, a timeout, a locked account', as
     // Cancel: the browser closes, and it is no error.
     fakeLogin(async () => assert.fail('cancelled'))
     const c = fakeOrca()
+    assert.deepEqual(await c.ask('auth.cancelLogin'), { ok: true, closing: false }, 'nothing open: nothing to wait for')
     await c.ask('auth.login')
-    await c.ask('auth.cancelLogin')
+    assert.deepEqual(await c.ask('auth.cancelLogin'), { ok: true, closing: true })
     await until(() => loginEnd(c).length)
     assert.deepEqual(loginEnd(c), [{ state: 'cancelled' }])
     assert.equal(c.secrets.size, 0)

@@ -89,7 +89,7 @@ const S = {
   auth: null,
   /** busy: Connect (paste) is checking; opening: Log in with X asked, no browser named yet;
    *  other: the "Other ways" part is open. A login under way is S.auth.login (the browser's name). */
-  setup: { busy: false, error: null, opening: null, other: false },
+  setup: { busy: false, error: null, opening: null, other: false, closing: false },
   feeds: { foryou: emptyFeed(), following: emptyFeed() },
   /** The open post: its id, what came, and the loads. */
   detail: null,
@@ -347,8 +347,11 @@ const inView = new IntersectionObserver(
   (entries) => {
     for (const e of entries) {
       const p = [...players.values()].find((x) => x.el === e.target)
-      if (!p || p.state !== 'ready') continue
-      if (e.intersectionRatio < 0.25) {
+      if (!p) continue
+      // Known while it loads too: a video that finishes loading out of view does not start.
+      p.visible = e.intersectionRatio >= 0.25
+      if (p.state !== 'ready') continue
+      if (!p.visible) {
         if (!p.video.paused) {
           p.video.pause()
           p.outOfView = true
@@ -444,8 +447,15 @@ function makePlayer(slot, post, m) {
 }
 
 function playerError(p, text) {
+  // A blob that would not play goes back (a try again loads it anew).
+  if (p.blobKey) {
+    p.video.removeAttribute('src')
+    p.video.load()
+    dropBlob(p.blobKey)
+    p.blobKey = null
+  }
   p.state = 'error'
-  p.el.classList.remove('loading')
+  p.el.classList.remove('loading', 'ready')
   p.el.classList.add('failed')
   p.err.replaceChildren(
     h('span', null, `${text}:`),
@@ -479,8 +489,9 @@ function startPlayer(slot, post, m, cell) {
       p.el.classList.add('ready')
       p.video.src = url
       p.video.playbackRate = p.rate
-      // A play the person asked for; GIFs only while in view.
-      if (!p.gif || p.el.isConnected) void playNow(p)
+      // A play the person asked for, if the card is still in view (else it waits, paused).
+      if (p.el.isConnected && p.visible !== false) void playNow(p)
+      else p.outOfView = true
     },
     (e) => {
       if (players.get(slot) !== p) return
@@ -517,6 +528,11 @@ function openVideoBig(p) {
   setIcon(p.bigBtn, 'shrink', 'Back to the post')
   render()
   p.el.focus({ preventScroll: true })
+}
+
+/** Pauses the videos (not GIFs), or only those of the feed: the panel hides, or a post opens over it. */
+function pauseVideos(feedOnly = false) {
+  for (const p of players.values()) if (!p.gif && !p.video.paused && (!feedOnly || p.slot.startsWith('f'))) p.video.pause()
 }
 
 /** After a render: players not drawn are let go (their video stops, their blob goes back). */
@@ -684,6 +700,8 @@ function switchTab(t) {
 
 async function openDetail(id) {
   saveScroll()
+  // The feed's video stops under the post that opens over it.
+  pauseVideos(true)
   keep('detail', id)
   S.detail = { id, data: null, loading: true, error: null, loadingMore: false, enter: true }
   S.menu = null
@@ -851,10 +869,16 @@ async function startLogin() {
 }
 
 function cancelLogin() {
-  S.setup = { ...S.setup, opening: null }
+  // Until the worker says the browser is closed (login.state), a new login waits.
+  S.setup = { ...S.setup, opening: null, closing: true }
   if (S.auth) S.auth = { ...S.auth, login: null }
   render()
-  request('auth.cancelLogin').catch(() => undefined)
+  request('auth.cancelLogin').then(
+    (r) => {
+      if (!r?.closing && S.setup.closing) ((S.setup = { ...S.setup, closing: false }), render())
+    },
+    () => ((S.setup = { ...S.setup, closing: false }), render())
+  )
 }
 
 async function signOut() {
@@ -898,7 +922,7 @@ function setupScreen() {
       : h(
           'div',
           { class: 'login' },
-          h('button', { class: 'btn primary big', type: 'button', onclick: () => void startLogin(), disabled: noStore || S.setup.busy }, icon('xmark', 16), 'Log in with X'),
+          h('button', { class: 'btn primary big', type: 'button', onclick: () => void startLogin(), disabled: noStore || S.setup.busy || S.setup.closing }, icon('xmark', 16), S.setup.closing ? 'Closing the browser…' : 'Log in with X'),
           h('p', { class: 'muted small' }, 'A browser window opens on x.com. Log in as usual; the panel takes the login from it and closes the window. Your own browser profile is not touched.')
         ),
     S.setup.error && !S.setup.other ? h('div', { class: 'error', role: 'alert' }, S.setup.error) : null,
@@ -1382,7 +1406,7 @@ orca.plugin.on('video.progress', ({ key, loaded, total }) => {
 
 // A Log in with X ended (on done, auth.changed came first).
 orca.plugin.on('login.state', ({ state, error }) => {
-  S.setup = { ...S.setup, opening: null, ...(state === 'failed' ? { error: error || 'The login failed.' } : {}) }
+  S.setup = { ...S.setup, opening: null, closing: false, ...(state === 'failed' ? { error: error || 'The login failed.' } : {}) }
   if (S.auth) S.auth = { ...S.auth, login: null }
   render()
 })
@@ -1411,7 +1435,10 @@ document.addEventListener('click', () => {
 })
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void checkNew()
-  else saveScroll()
+  else {
+    saveScroll()
+    pauseVideos()
+  }
 })
 window.addEventListener('pagehide', () => {
   saveScroll()

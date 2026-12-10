@@ -52,7 +52,6 @@ export const profileUrl = (handle) => `https://x.com/${encodeURIComponent(handle
 export const tagUrl = (tag) => `https://x.com/hashtag/${encodeURIComponent(tag)}`
 export const cashUrl = (tag) => `https://x.com/search?q=${encodeURIComponent('$' + tag)}`
 
-/** "1 new post", "5 new posts", "99+ new posts". */
 /** A size in bytes, short: "850 KB", "2.4 MB". */
 export function size(bytes) {
   const n = Math.max(0, Number(bytes) || 0)
@@ -60,6 +59,7 @@ export function size(bytes) {
   return `${(n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`
 }
 
+/** "1 new post", "5 new posts", "99+ new posts". */
 export function newPosts(n) {
   if (n <= 0) return ''
   return `${n > 99 ? '99+' : n} new post${n === 1 ? '' : 's'}`

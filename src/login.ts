@@ -6,6 +6,8 @@
 // The browser part is copied from slack-orca's src/session.ts (0.22.0), with its review fixes: a
 // cancel ends every DevTools wait at once, a browser that does not quit is killed, the profile is
 // deleted on every end, and profiles left by an earlier worker go at the next start.
+import { dirname, join } from 'node:path'
+import { cacheRoot } from './video.ts'
 import { isCookieValue } from './xclient.ts'
 import type { Cookies } from './xclient.ts'
 
@@ -35,6 +37,14 @@ export function xCookies(cookies: unknown): Cookies | null {
 }
 
 // ---------- the browser ----------
+
+/**
+ * Where the temporary login profiles go: the plugin's cache folder in the home folder, not /tmp (a
+ * snap Chromium has a /tmp of its own, and would write its DevTools port where the worker cannot see).
+ */
+export function profilesRoot(): string {
+  return join(dirname(cacheRoot()), 'login')
+}
 
 export type Browser = { name: string; path: string }
 
@@ -208,10 +218,10 @@ export type LoginOptions = {
  * `check` throws.
  */
 export async function browserLogin(o: LoginOptions): Promise<Cookies> {
-  const { mkdtemp, chmod, readFile, rm } = await import('node:fs/promises')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
-  const dir = await mkdtemp(join(o.tmp ?? tmpdir(), 'x-orca-login-'))
+  const { mkdtemp, mkdir, chmod, readFile, rm } = await import('node:fs/promises')
+  const root = o.tmp ?? profilesRoot()
+  await mkdir(root, { recursive: true, mode: 0o700 })
+  const dir = await mkdtemp(join(root, 'x-orca-login-'))
   let child: Child | null = null
   let cdp: Cdp | null = null
   try {
@@ -229,6 +239,9 @@ export async function browserLogin(o: LoginOptions): Promise<Cookies> {
       '--new-window',
       LOGIN_URL
     ])
+    // A cancel (or the worker stopping) closes the window at once, whatever the login waits on.
+    const started = child
+    o.signal.addEventListener('abort', () => started.kill('SIGTERM'), { once: true })
     const deadline = Date.now() + o.timeoutMs
     const stop = (): void => {
       if (o.signal.aborted) throw coded('cancelled', 'The login was cancelled.')
@@ -277,7 +290,14 @@ export async function browserLogin(o: LoginOptions): Promise<Cookies> {
       else if (Date.now() - seen.at >= (o.settleMs ?? 2000)) {
         const pair = `${cookies.authToken}|${cookies.ct0}`
         if (pair !== refused) {
-          if (await o.check(cookies)) return cookies
+          // The check asks X (seconds, maybe more): a cancel does not wait for it.
+          const cancelled = new Promise<never>((_, reject) => {
+            const no = () => reject(coded('cancelled', 'The login was cancelled.'))
+            if (o.signal.aborted) no()
+            else o.signal.addEventListener('abort', no, { once: true })
+          })
+          cancelled.catch(() => undefined)
+          if (await Promise.race([o.check(cookies), cancelled])) return cookies
           refused = pair
         }
       }
@@ -314,9 +334,7 @@ export async function browserLogin(o: LoginOptions): Promise<Cookies> {
  */
 export async function clearOldProfiles(tmp?: string, now = Date.now(), olderThanMs = 10 * 60_000): Promise<number> {
   const { readdir, stat, rm } = await import('node:fs/promises')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
-  const root = tmp ?? tmpdir()
+  const root = tmp ?? profilesRoot()
   let cleared = 0
   for (const name of await readdir(root).catch(() => [] as string[])) {
     if (!/^x-orca-login-[A-Za-z0-9]+$/.test(name)) continue

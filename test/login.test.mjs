@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { LOGIN_URL, browserCandidates, browserLogin, clearOldProfiles, devtoolsAddress, xCookies } from '../src/login.ts'
+import { LOGIN_URL, browserCandidates, browserLogin, clearOldProfiles, devtoolsAddress, profilesRoot, xCookies } from '../src/login.ts'
 
 const TOKEN = 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0'
 const GUEST_CT0 = '0123456789abcdef0123456789abcdef'
@@ -260,6 +260,29 @@ test('login: cancel kills a browser that does not quit by itself, and deletes th
     await fake.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('login: a cancel during a check that does not answer closes the browser at once', async () => {
+  const state = { cookies: () => [c('auth_token', TOKEN), c('ct0', CT0)], ignoreClose: true }
+  const fake = await fakeBrowser(state)
+  const root = tmpRoot()
+  const abort = new AbortController()
+  const t0 = Date.now()
+  try {
+    const hang = () => (setTimeout(() => abort.abort(), 50), new Promise(() => undefined))
+    await assert.rejects(browserLogin(options(fake, root, { signal: abort.signal, check: hang })), (e) => e.code === 'cancelled')
+    assert.ok(Date.now() - t0 < 3000, 'no wait for the check')
+    assert.deepEqual(state.killed, ['SIGTERM'])
+    assert.deepEqual(leftovers(root), [])
+  } finally {
+    await fake.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('login profiles live in the plugin cache folder, not /tmp', () => {
+  assert.match(profilesRoot(), /x-orca[\/\\]login$/)
+  assert.ok(!profilesRoot().startsWith(os.tmpdir()))
 })
 
 test('login: cancelled before the browser starts, none starts', async () => {

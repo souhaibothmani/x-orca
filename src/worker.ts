@@ -671,8 +671,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   serve('auth.cancelLogin', async () => {
+    const open = !!login
     login?.abort.abort()
-    return { ok: true as const }
+    // closing: its browser is being closed; login.state says when it is done.
+    return { ok: true as const, closing: open }
   })
 
   serve('auth.signout', async () => {
