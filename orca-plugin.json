@@ -1,0 +1,35 @@
+{
+  "manifestVersion": 2,
+  "id": "x-orca",
+  "name": "X",
+  "version": "0.1.0",
+  "description": "Your X (Twitter) home feed in the Orca sidebar, read-only: For you and Following, pictures, quotes, threads and replies; like, save and share a post.",
+  "engines": {
+    "orca": ">=1.4.274"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "dist/worker.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "x-orca",
+        "title": "X",
+        "icon": {
+          "path": "M 5 4 L 19 20 M 19 4 L 5 20",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
+        "entry": "panel/index.html"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "secrets:own"
+    }
+  ]
+}

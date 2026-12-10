@@ -1,0 +1,223 @@
+// Drives the real panel (panel/app.js) against dev/mock.js in headless Chromium: screenshots of
+// every screen plus the checks a unit test cannot see (images, menus, kept scroll, links).
+//
+//   python3 -m http.server 8795 --bind 127.0.0.1 --directory .   (from the repo root)
+//   CHROME=/path/to/chrome-headless-shell node dev/check.mjs out/   (PORT=… for another port)
+// Needs playwright-core next to it (npm i --no-save playwright-core); not a repo dependency.
+import { chromium } from 'playwright-core'
+const out = process.argv[2] || '.'
+const base = `http://127.0.0.1:${process.env.PORT || 8795}/dev/harness.html`
+const browser = await chromium.launch({ executablePath: process.env.CHROME })
+const page = await browser.newPage({ viewport: { width: 380, height: 860 }, deviceScaleFactor: 2 })
+const errors = []
+page.on('pageerror', (e) => errors.push(String(e)))
+page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+const fail = (m) => {
+  console.log('FAIL', m)
+  process.exitCode = 1
+}
+const ok = (cond, m) => (cond ? console.log('ok  ', m) : fail(m))
+const snap = async (name) => {
+  await page.waitForTimeout(250)
+  await page.screenshot({ path: `${out}/${name}.png` })
+}
+const calls = (name) => page.evaluate((n) => window.__calls.filter((c) => c.name === n).map((c) => c.input), name)
+const go = async (hash = '') => {
+  await page.goto(base + hash)
+  await page.evaluate(() => sessionStorage.clear())
+  await page.goto('about:blank')
+  await page.goto(base + hash)
+}
+
+// ---------- set-up ----------
+await go('#expired')
+await page.waitForSelector('text=Connect X')
+ok(/no longer accepts these cookies/.test(await page.textContent('.callout.danger')), 'expired cookies: the set-up says why')
+ok(/can lock the account/.test(await page.textContent('.risk')), 'the risk is said on the set-up screen')
+ok((await page.getAttribute('#auth_token', 'type')) === 'password' && (await page.getAttribute('#ct0', 'type')) === 'password', 'both fields are password fields')
+await snap('01-expired')
+await go('#setup')
+await page.waitForSelector('text=Connect X')
+await page.fill('#auth_token', 'wrong-value-wrong-value-0000')
+await page.fill('#ct0', 'f00dfeedf00dfeedf00dfeedf00dfeed')
+await page.click('button:has-text("Connect")')
+await page.waitForSelector('.fields .error')
+ok(/did not accept/.test(await page.textContent('.fields .error')), 'refused cookies: a clear error')
+ok((await page.inputValue('#ct0')) === 'f00dfeedf00dfeedf00dfeedf00dfeed', 'the values stay to fix them')
+await snap('02-setup-error')
+await page.fill('#auth_token', 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0')
+await page.click('button:has-text("Connect")')
+await page.waitForSelector('article.post')
+ok(true, 'Connect opens the feed')
+
+// ---------- the feed ----------
+await go()
+await page.waitForSelector('article.post')
+await page.waitForFunction(() => document.querySelectorAll('article.post img.av:not(.wait)').length >= 3)
+ok((await page.locator('.tab.on').textContent()) === 'For you', 'For you first')
+ok((await page.locator('article.post').count()) === 12, 'twelve posts')
+ok((await page.locator('.badge.blue').count()) >= 1 && (await page.locator('.badge.business').count()) >= 1 && (await page.locator('.badge.government').count()) >= 1, 'verified marks by account type')
+ok(/Lio Brandt reposted/.test(await page.textContent('.reposted')), '"X reposted" line')
+ok((await page.locator('.quote .qhead').count()) === 1, 'a quoted post as a nested card')
+ok((await page.locator('.quote.gone').count()) === 1, 'an unavailable quote says so')
+ok((await page.locator('.play').count()) === 2 && (await page.locator('.tag-gif:has-text("GIF")').count()) === 1 && (await page.locator('.tag-gif:has-text("0:43")').count()) === 1, 'video and GIF: poster, play mark, GIF tag, duration')
+ok((await page.locator('.media.n4 .cell').count()) === 4, 'four photos in a grid')
+ok((await page.locator('.line-below').count()) === 1 && (await page.locator('.line-above').count()) === 1, 'a conversation is joined by a line')
+ok(/Replying to @maraquell_dev @liobrandt/.test(await page.textContent('body')), '"Replying to"')
+ok((await page.locator('article.post').first().locator('.time').textContent()) === '2m', 'relative time')
+ok((await page.locator('article.post').first().locator('.act.like .n').textContent()) === '1.5K', 'counts as X writes them')
+ok((await page.locator('textarea, [contenteditable]').count()) === 0, 'read only: no box to write in')
+ok((await page.locator('.pill').textContent()).includes('1 new post'), 'the "N new posts" pill')
+await snap('03-feed')
+
+// Pictures come from the worker as data: URLs.
+const photos = page.locator('.media.n4 img.mpic')
+await photos.first().scrollIntoViewIfNeeded()
+await page.waitForFunction(() => [...document.querySelectorAll('.media.n4 img.mpic')].every((i) => i.src.startsWith('data:')))
+ok(true, 'pictures load as data: URLs')
+ok((await calls('media.get')).every((c) => c.url.startsWith('https://pbs.twimg.com/')), 'only pbs.twimg.com pictures are asked for')
+await snap('04-photos')
+await photos.nth(1).click()
+await page.waitForSelector('.lightbox img.big')
+await page.waitForFunction(() => document.querySelector('.lightbox img.big')?.src.startsWith('data:'))
+ok(/2 \/ 4/.test(await page.textContent('.lightbox .alt')), 'the lightbox opens on the clicked picture')
+await page.keyboard.press('ArrowRight')
+ok(/3 \/ 4/.test(await page.textContent('.lightbox .alt')), 'arrows move between pictures')
+await snap('05-lightbox')
+await page.keyboard.press('Escape')
+ok((await page.locator('.lightbox').count()) === 0, 'Esc closes the lightbox')
+
+// ---------- actions ----------
+const first = page.locator('article.post').first()
+await first.scrollIntoViewIfNeeded()
+await first.locator('.act.like').click()
+ok((await first.locator('.act.like').getAttribute('aria-pressed')) === 'false' && (await first.locator('.act.like .n').textContent()) === '1.5K', 'unlike at once (optimistic)')
+ok((await calls('post.like')).at(-1).on === false, 'post.like on:false')
+await page.evaluate(() => (window.__failNext = 'like'))
+await first.locator('.act.like').click()
+await page.waitForSelector('.toast')
+ok(/500/.test(await page.textContent('.toast')) && (await first.locator('.act.like').getAttribute('aria-pressed')) === 'false', 'a refused like goes back, with a note')
+await first.locator('.act.bookmark').click()
+ok((await first.locator('.act.bookmark').getAttribute('aria-pressed')) === 'true', 'save to bookmarks')
+await first.locator('.act.repost').click()
+await page.waitForSelector('.menu')
+ok((await page.locator('.menu button').allTextContents()).join('|') === 'Repost|Quote on X', 'repost asks first (Repost, Quote on X)')
+await snap('06-repost-menu')
+await page.click('.menu button:has-text("Repost")')
+ok((await first.locator('.act.repost').getAttribute('aria-pressed')) === 'true' && (await calls('post.repost')).at(-1).on === true, 'reposted')
+await first.locator('.act.share').click()
+ok((await page.locator('.menu button').allTextContents()).join('|') === 'Copy link|Open on X', 'share: copy link, open on X')
+await page.click('.menu button:has-text("Copy link")')
+await page.waitForFunction(() => /Link copied|Copy failed/.test(document.querySelector('.toast')?.textContent || ''))
+ok(true, 'copy link answers')
+await first.locator('.act.share').click()
+await page.click('.menu button:has-text("Open on X")')
+await page.waitForSelector('.link-menu')
+ok(/x\.com\/maraquell_dev\/status\//.test(await page.textContent('.link-menu .lm-url')), 'Open on X asks where (links.js)')
+await snap('07-open-menu')
+await page.click('.link-menu button:has-text("Open in your browser")')
+ok((await page.evaluate(() => window.__opened || [])).some((u) => /\/status\//.test(u)), 'opened in the browser')
+await first.locator('a.mention').first().click()
+await page.waitForSelector('.link-menu')
+await page.click('.link-menu button:has-text("Open in Orca")')
+await page.waitForTimeout(100)
+ok((await page.evaluate(() => window.__orcaOpened || [])).includes('https://x.com/tobin_builds'), 'a mention opens the profile in Orca')
+await page.locator('article.post').nth(2).locator('.cell').click()
+await page.waitForSelector('.link-menu')
+ok(/nessavohr\/status/.test(await page.textContent('.link-menu .lm-url')), 'a video opens its post on X')
+await page.keyboard.press('Escape')
+
+// ---------- new posts, more, tabs, kept scroll ----------
+await page.click('.pill')
+await page.waitForFunction(() => document.querySelector('article.post .name')?.textContent === 'Harbor City Office')
+ok((await page.locator('.pill').count()) === 0, 'the new post shows on top, the pill goes')
+await page.evaluate(() => {
+  const f = document.getElementById('feed')
+  f.scrollTop = f.scrollHeight
+})
+await page.waitForFunction(() => window.__calls.filter((c) => c.name === 'feed.more').length >= 1)
+await page.evaluate(() => {
+  const f = document.getElementById('feed')
+  f.scrollTop = f.scrollHeight
+})
+await page.waitForSelector('.end')
+ok((await calls('feed.more')).length === 2 && (await page.locator('article.post').count()) === 25, 'more pages on scroll, then the end')
+await page.evaluate(() => (document.getElementById('feed').scrollTop = 1500))
+await page.waitForTimeout(300)
+const keyBefore = await page.evaluate(() => {
+  const f = document.getElementById('feed')
+  const t = f.getBoundingClientRect().top
+  return [...f.querySelectorAll('article.post')].find((a) => a.getBoundingClientRect().bottom > t + 1)?.dataset.key
+})
+await page.click('.tab:has-text("Following")')
+await page.waitForFunction(() => document.querySelectorAll('article.post').length === 5)
+ok((await calls('feed.get')).some((c) => c.tab === 'following'), 'Following is its own list')
+await snap('08-following')
+await page.click('.tab:has-text("For you")')
+await page.waitForTimeout(200)
+const keyAfter = await page.evaluate(() => {
+  const f = document.getElementById('feed')
+  const t = f.getBoundingClientRect().top
+  return [...f.querySelectorAll('article.post')].find((a) => a.getBoundingClientRect().bottom > t + 1)?.dataset.key
+})
+ok(keyBefore && keyBefore === keyAfter, 'the scroll of a tab is kept across tab switches')
+// A panel switch closes the frame: the reload starts on the same tab, at the same post.
+await page.evaluate(async () => (await import('../panel/keep.js')).flushKeptNow())
+await page.waitForTimeout(100)
+await page.reload()
+await page.waitForSelector('article.post')
+await page.waitForTimeout(300)
+ok((await page.locator('.tab.on').textContent()) === 'For you', 'the tab is kept across a panel switch')
+ok((await page.evaluate(() => document.getElementById('feed').scrollTop)) > 1000, 'the scroll is kept across a panel switch')
+await page.click('.tab:has-text("Following")')
+await page.evaluate(async () => (await import('../panel/keep.js')).flushKeptNow())
+await page.waitForTimeout(100)
+await page.reload()
+await page.waitForSelector('article.post')
+ok((await page.locator('.tab.on').textContent()) === 'Following', 'Following is kept too')
+await page.click('.tab:has-text("For you")')
+
+// ---------- one post ----------
+await page.evaluate(() => (document.getElementById('feed').scrollTop = 0))
+const clicked = await page.locator('article.post').first().locator('.text').textContent()
+await page.locator('article.post').first().locator('.text').click({ position: { x: 4, y: 6 } })
+await page.waitForSelector('.detail .focal')
+ok((await page.locator('.detail .focal .text').textContent()) === clicked, 'a click opens the post')
+ok((await page.locator('.detail .replies-h').textContent()) === 'Replies', 'its replies under it')
+ok((await page.locator('.detail .focal-counts').textContent()).includes('Likes'), 'counts in words under the post')
+ok((await page.locator('.detail textarea').count()) === 0, 'no reply box (read only)')
+await page.click('.detail .btn.more')
+await page.waitForSelector('text=A late reply')
+ok(true, 'Show more replies')
+await snap('09-detail')
+await page.reload()
+await page.waitForSelector('.detail .focal')
+ok(true, 'the open post is kept across a panel switch')
+await page.click('.detail [aria-label="Back"]')
+ok((await page.locator('.detail').count()) === 0, 'Back closes it')
+await page.locator('.quote').first().scrollIntoViewIfNeeded()
+await page.locator('.quote').first().click()
+await page.waitForSelector('.detail .focal')
+ok((await page.locator('.detail .focal .name').textContent()) === 'Mara Quell', 'a click on a quote opens the quoted post')
+await page.keyboard.press('Escape')
+await page.locator('article.post').nth(8).scrollIntoViewIfNeeded()
+await snap('10-quote-repost')
+
+// ---------- account menu, sign out ----------
+await page.click('.me')
+ok((await page.locator('.menu-who').textContent()).includes('@samdoe_codes'), 'the account menu')
+await page.click('.menu button:has-text("Sign out")')
+await page.waitForSelector('text=Connect X')
+ok(true, 'Sign out shows the set-up again')
+
+// ---------- slow down, light theme ----------
+await go('#slow')
+await page.waitForSelector('article.post')
+ok(/slow down/.test(await page.textContent('.callout.warn')), 'X asked to slow down: a banner says until when')
+await go('#light')
+await page.waitForSelector('article.post')
+await page.waitForFunction(() => document.querySelectorAll('article.post img.av:not(.wait)').length >= 3)
+await snap('11-light')
+
+ok(errors.length === 0, 'no errors in the page' + (errors.length ? ': ' + errors.join(' | ') : ''))
+await browser.close()

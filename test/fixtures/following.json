@@ -1,0 +1,277 @@
+{
+ "data": {
+  "home": {
+   "home_timeline_urt": {
+    "instructions": [
+     {
+      "type": "TimelineClearCache"
+     },
+     {
+      "type": "TimelineAddEntries",
+      "entries": [
+       {
+        "entryId": "tweet-1009",
+        "sortIndex": "1",
+        "content": {
+         "entryType": "TimelineTimelineItem",
+         "__typename": "TimelineTimelineItem",
+         "itemContent": {
+          "itemType": "TimelineTweet",
+          "__typename": "TimelineTweet",
+          "tweet_results": {
+           "result": {
+            "__typename": "Tweet",
+            "rest_id": "1009",
+            "core": {
+             "user_results": {
+              "result": {
+               "__typename": "User",
+               "id": "VXNlcjo501",
+               "rest_id": "501",
+               "affiliates_highlighted_label": {},
+               "has_graduated_access": true,
+               "is_blue_verified": true,
+               "profile_image_shape": "Circle",
+               "core": {
+                "created_at": "Mon Mar 02 10:00:00 +0000 2015",
+                "name": "Mara Quell",
+                "screen_name": "maraquell_dev"
+               },
+               "avatar": {
+                "image_url": "https://pbs.twimg.com/profile_images/1000000000000000001/maraquell_dev_normal.jpg"
+               },
+               "privacy": {
+                "protected": false
+               },
+               "verification": {
+                "verified": false
+               },
+               "legacy": {
+                "default_profile": false,
+                "description": "Invented account for tests.",
+                "followers_count": 1200,
+                "friends_count": 300,
+                "entities": {
+                 "description": {
+                  "urls": []
+                 }
+                }
+               }
+              }
+             }
+            },
+            "unmention_data": {},
+            "edit_control": {
+             "edit_tweet_ids": [
+              "1009"
+             ],
+             "editable_until_msecs": "1765270500000",
+             "is_edit_eligible": true,
+             "edits_remaining": "5"
+            },
+            "is_translatable": false,
+            "source": "<a href=\"https://mobile.twitter.com\" rel=\"nofollow\">Twitter Web App</a>",
+            "legacy": {
+             "bookmark_count": 5,
+             "bookmarked": false,
+             "created_at": "Tue Dec 09 08:15:00 +0000 2026",
+             "conversation_id_str": "1009",
+             "display_text_range": [
+              0,
+              33
+             ],
+             "entities": {
+              "hashtags": [],
+              "symbols": [],
+              "urls": [],
+              "user_mentions": [],
+              "timestamps": []
+             },
+             "favorite_count": 3,
+             "favorited": false,
+             "full_text": "Thread: how the cache works (1/2)",
+             "is_quote_status": false,
+             "lang": "en",
+             "quote_count": 4,
+             "reply_count": 1,
+             "retweet_count": 2,
+             "retweeted": false,
+             "user_id_str": "501",
+             "id_str": "1009"
+            },
+            "views": {
+             "count": "120",
+             "state": "EnabledWithCount"
+            }
+           }
+          },
+          "tweetDisplayType": "Tweet"
+         },
+         "clientEventInfo": {
+          "component": "for_you",
+          "element": "tweet"
+         }
+        }
+       },
+       {
+        "entryId": "tweet-1004",
+        "sortIndex": "1",
+        "content": {
+         "entryType": "TimelineTimelineItem",
+         "__typename": "TimelineTimelineItem",
+         "itemContent": {
+          "itemType": "TimelineTweet",
+          "__typename": "TimelineTweet",
+          "tweet_results": {
+           "result": {
+            "__typename": "Tweet",
+            "rest_id": "1004",
+            "core": {
+             "user_results": {
+              "result": {
+               "__typename": "User",
+               "id": "VXNlcjo504",
+               "rest_id": "504",
+               "is_blue_verified": false,
+               "affiliates_highlighted_label": {},
+               "profile_image_shape": "Circle",
+               "legacy": {
+                "created_at": "Tue Apr 07 09:00:00 +0000 2016",
+                "name": "Nessa Vohr",
+                "screen_name": "nessavohr",
+                "profile_image_url_https": "https://pbs.twimg.com/profile_images/1000000000000000001/nessavohr_normal.jpg",
+                "protected": false,
+                "followers_count": 980,
+                "description": "Invented account for tests."
+               }
+              }
+             }
+            },
+            "unmention_data": {},
+            "edit_control": {
+             "edit_tweet_ids": [
+              "1004"
+             ],
+             "editable_until_msecs": "1765270500000",
+             "is_edit_eligible": true,
+             "edits_remaining": "5"
+            },
+            "is_translatable": false,
+            "source": "<a href=\"https://mobile.twitter.com\" rel=\"nofollow\">Twitter Web App</a>",
+            "legacy": {
+             "bookmark_count": 6,
+             "bookmarked": false,
+             "created_at": "Mon Dec 08 18:30:00 +0000 2026",
+             "conversation_id_str": "1004",
+             "display_text_range": [
+              0,
+              40
+             ],
+             "entities": {
+              "hashtags": [],
+              "symbols": [],
+              "urls": [],
+              "user_mentions": [],
+              "timestamps": [],
+              "media": [
+               {
+                "display_url": "pic.x.com/vid1",
+                "expanded_url": "https://x.com/nessavohr/status/1004/video/1",
+                "id_str": "7101",
+                "indices": [
+                 20,
+                 43
+                ],
+                "media_url_https": "https://pbs.twimg.com/amplify_video_thumb/7101/img/FakeVideoThumb.jpg",
+                "type": "video",
+                "url": "https://t.co/vvv444"
+               }
+              ]
+             },
+             "favorite_count": 210,
+             "favorited": false,
+             "full_text": "Bench test, take two https://t.co/vvv444",
+             "is_quote_status": false,
+             "lang": "en",
+             "quote_count": 3,
+             "reply_count": 2,
+             "retweet_count": 40,
+             "retweeted": false,
+             "user_id_str": "504",
+             "id_str": "1004",
+             "extended_entities": {
+              "media": [
+               {
+                "display_url": "pic.x.com/vid1",
+                "expanded_url": "https://x.com/nessavohr/status/1004/video/1",
+                "id_str": "7101",
+                "indices": [
+                 20,
+                 43
+                ],
+                "media_key": "13_7101",
+                "media_url_https": "https://pbs.twimg.com/amplify_video_thumb/7101/img/FakeVideoThumb.jpg",
+                "type": "video",
+                "url": "https://t.co/vvv444",
+                "original_info": {
+                 "width": 1280,
+                 "height": 720
+                },
+                "video_info": {
+                 "aspect_ratio": [
+                  16,
+                  9
+                 ],
+                 "duration_millis": 42500,
+                 "variants": [
+                  {
+                   "content_type": "application/x-mpegURL",
+                   "url": "https://video.twimg.com/amplify_video/7101/pl/fake.m3u8"
+                  }
+                 ]
+                }
+               }
+              ]
+             }
+            },
+            "views": {
+             "count": "120",
+             "state": "EnabledWithCount"
+            }
+           }
+          },
+          "tweetDisplayType": "Tweet"
+         },
+         "clientEventInfo": {
+          "component": "for_you",
+          "element": "tweet"
+         }
+        }
+       },
+       {
+        "entryId": "cursor-top-f",
+        "sortIndex": "0",
+        "content": {
+         "entryType": "TimelineTimelineCursor",
+         "__typename": "TimelineTimelineCursor",
+         "value": "F-TOP",
+         "cursorType": "Top"
+        }
+       },
+       {
+        "entryId": "cursor-bottom-f",
+        "sortIndex": "0",
+        "content": {
+         "entryType": "TimelineTimelineCursor",
+         "__typename": "TimelineTimelineCursor",
+         "value": "F-BOTTOM",
+         "cursorType": "Bottom"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  }
+ }
+}

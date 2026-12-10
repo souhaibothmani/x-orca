@@ -1,0 +1,165 @@
+# X for Orca
+
+Your X (Twitter) home feed in Orca's right sidebar, to scroll while your agents work. Read and
+watch: the panel never posts, replies or sends messages. The only things it changes on X are a
+**like**, a **repost** and a **bookmark** (save), each on your click.
+
+> **Unofficial, and a risk you accept.** The plugin talks to X's own web API (the GraphQL calls
+> x.com makes) with your login cookies, as your browser does. X does not allow third-party
+> clients like this: it can lock or suspend the account, and when X changes its site the plugin
+> stops working until it is updated. The paid official API is not used.
+
+## What it does
+
+1. **Set-up**: paste two cookies from x.com (`auth_token` and `ct0`, see below) and Connect. The
+   plugin asks X who you are (one cheap call) before it keeps them.
+2. **Feed** with the two tabs of x.com: **For you** and **Following** (newest first). Scroll down
+   for more (pages of 20, up to 300 posts per tab: then "Open X for more"). Refresh with the
+   button, or pull down past the top with the trackpad or wheel. A blue **"N new posts"** pill
+   shows when newer posts are there; a click puts them on top. The tab, the scroll position and an
+   open post are kept when you switch to another panel and back, and across restarts.
+3. **Posts as X draws them**: picture, name, verified mark (blue, gold for organizations, grey for
+   governments), @handle, age ("5m"); the text with links (t.co already expanded), @mentions,
+   #hashtags and $cashtags; 1 to 4 pictures in X's grid (a click opens them big; arrows move, Esc
+   closes); videos and GIFs as their poster with a play mark (a click opens the post on X: the
+   panel does not play X's videos); a quoted post as a card inside; "Name reposted"; "Replying
+   to"; reply, repost, like, view and bookmark counts; long posts whole.
+4. **Actions**: **like** and **save** (bookmark) toggle at once and go back if X refuses (with a
+   note). **Repost** asks first (Repost / Undo repost, or Quote on X). **Share**: Copy link, or
+   Open on X. Every link asks where to open it: in Orca's browser or in yours ("Always" stops the
+   question; Alt + click asks again).
+5. **A post**: a click on a post opens its thread above it and its replies below (X's order),
+   with "Show more replies". Read only: replying is done on X.
+6. **Account**: your picture at the top left: open your profile on X, or **Sign out** (forgets the
+   cookies and every kept post on this computer; it does not sign you out of x.com).
+
+## Set up: the two cookies
+
+1. Open **x.com** in your browser and sign in.
+2. Open the site's cookies:
+   - **Chrome, Edge, Arc**: View → Developer → Developer Tools → **Application** → Storage →
+     Cookies → `https://x.com`.
+   - **Safari**: Develop → Show Web Inspector → **Storage** → Cookies → `x.com` (no Develop menu?
+     Settings → Advanced → Show features for web developers).
+   - **Firefox**: Tools → Browser Tools → Web Developer Tools → **Storage** → Cookies →
+     `https://x.com`.
+3. Copy the **Value** of `auth_token` and of `ct0` into the panel, then **Connect**.
+
+The cookies are kept in Orca's encrypted secrets (the OS keychain), never in the plugin's plain
+storage and never in its log, and they go only to `x.com`. Without a keychain (some Linux set-ups)
+the plugin refuses to keep them. They last until you sign out of x.com in that browser (or X ends
+the session): then the panel shows the set-up again with the reason.
+
+## Being gentle with X
+
+To lower the risk of a block, the plugin asks X for as little as it can:
+
+- One request at a time, at least 1.5 s apart, with x.com's own page size (20).
+- No polling in the background. While the panel is **visible**, it asks for "new posts" at most
+  every 3 minutes (the worker refuses closer than 2 minutes), from X's top cursor so only newer
+  posts come. A refresh of the same tab is allowed once every 20 s.
+- The feeds are kept (in memory, and the first 60 posts per tab in the plugin's storage), so
+  switching panels or restarting Orca reads nothing.
+- **429** (too many requests): nothing at all goes to X until the reset time X gives; a banner
+  says until when.
+- **401 / 403** (cookies expired, signed out, account locked): the plugin stops, forgets the
+  cookies, and shows the set-up with the reason. It does not retry.
+- Pictures come from `pbs.twimg.com` (X's picture server, no cookies sent), only when they come
+  near the view.
+
+## Update (keeps your account)
+
+Orca has no Update button for a plugin installed from a Git URL. Do **not** use Remove: it
+deletes the plugin's storage and secrets (the cookies and the kept feeds). In a terminal on the
+machine that runs Orca:
+
+```sh
+orca plugin update souhaibothmani.x-orca
+```
+
+If it asks for approval, run it again with `--approve ap1-…` and the code it prints. If it says the
+plugin is pinned to a commit, install it once from the branch, then `update` works from then on:
+
+```sh
+orca plugin install souhaibothmani/x-orca --ref main
+```
+
+Then close and open the panel.
+
+## When X changes its site
+
+X's web app calls GraphQL addresses with a **query id** in them
+(`https://x.com/i/api/graphql/<queryId>/HomeTimeline`) and a list of **feature flags**. X changes
+them from time to time; the old ones then answer 404 or 400, and the panel says "X changed its
+site: the plugin needs an update".
+
+The query ids and flags come from [rettiwt-api](https://github.com/Rishikant181/twitter-api)'s
+request builders, a maintained library that follows these changes. So, first:
+
+```sh
+npm install --ignore-scripts rettiwt-api@latest
+npm run build && npm test
+```
+
+then commit `package.json`, `package-lock.json` and `dist/`. If the library has not caught up yet,
+fix it by hand in `src/endpoints.ts`, `OVERRIDES` (the only file that knows X's addresses):
+
+1. On x.com, open the dev tools, Network tab, filter `graphql`, and reload the home page.
+2. Find the operation that fails (`HomeTimeline`, `HomeLatestTimeline`, `TweetDetail`,
+   `FavoriteTweet`, `UnfavoriteTweet`, `CreateRetweet`, `DeleteRetweet`, `CreateBookmark`,
+   `DeleteBookmark`); its address holds the new query id. Its `features` parameter holds the
+   flags X expects.
+3. Add `HomeTimeline: { queryId: 'theNewId' }` (and `features: { some_flag: true }` when X
+   complained about one) to `OVERRIDES`, then `npm run build` and commit `dist/`.
+
+When the answer's shape changes, the fix is in `src/parse.ts` (with a new fixture in
+`test/fixtures`). The `x-client-transaction-id` header X asks for is made by the
+[x-client-transaction-id](https://github.com/Lqm1/x-client-transaction-id) library from x.com's
+public app page, read once an hour; when that breaks, update that library the same way.
+
+## How it works
+
+- `src/worker.ts`: the plugin's worker, the only part that talks to X. It answers the panel's
+  requests (Orca caps a request at 66,560 bytes, an answer at 1 MiB, an event at 256 KiB: answers
+  stay under 900 KB, pictures over 700 KB come in X's smaller size).
+- `src/xclient.ts`: the one door to X: the headers x.com sends, one request at a time, the
+  transaction id, and X's refusals as clear errors (stop, wait, or "X changed its site").
+- `src/endpoints.ts`: every X address; query ids and flags from rettiwt-api, `OVERRIDES` on top.
+- `src/parse.ts`: X's answers (HomeTimeline, HomeLatestTimeline, TweetDetail, verify_credentials)
+  to the panel's shapes (`src/protocol.ts`).
+- `src/notify.ts`: shared by the Orca plugins and copied as it is; here only for "Open in Orca"
+  (Orca's `orca open-url` command).
+- `panel/`: the screens, plain DOM in Orca's sandboxed frame (no network: everything comes from
+  the worker), coloured from the `--orca-*` theme variables, light and dark. `keep.js` (state
+  kept across panel switches) and `links.js` (the "Orca or your browser" menu) are shared by the
+  Orca plugins and copied as they are.
+
+Orca installs a plugin from Git and never runs npm, so the worker and its libraries are bundled
+into `dist/worker.mjs`, which is committed. After changing `src/`:
+
+```sh
+npm install --ignore-scripts
+npm run build
+```
+
+## Develop
+
+```sh
+npm test                                                     # parsing, worker over a fake X, panel logic
+npx tsc -p .                                                 # types, against .orca/types
+python3 -m http.server 8795 --bind 127.0.0.1 --directory .
+CHROME=/path/to/chrome-headless-shell node dev/check.mjs out/   # the real panel, headless, against dev/mock.js
+```
+
+`dev/check.mjs` needs `playwright-core` next to it (`npm i --no-save playwright-core`). The test
+answers in `test/fixtures` are written by hand in the shape of X's GraphQL answers; every person,
+handle, post and picture in `test/` and `dev/` is invented.
+
+## Licence
+
+MIT (see `LICENSE`). `dist/worker.mjs` bundles rettiwt-api (ISC), x-client-transaction-id (MIT),
+linkedom (ISC) and their dependencies (MIT, ISC, BSD-2-Clause, Apache-2.0); their licences are in
+`dist/THIRD-PARTY-LICENSES.txt`. The panel icons are from [Lucide](https://lucide.dev) (ISC); the
+X mark of the panel is two plain strokes, not X's logo.
+
+"X" and "Twitter" are trademarks of X Corp. This plugin is not made, approved or supported by X.
