@@ -80,7 +80,19 @@ function h(tag, props, ...children) {
 
 // ---------- state ----------
 
-const request = (name, input, options) => orca.plugin.request(name, input === undefined ? {} : JSON.parse(JSON.stringify(input)), ...(options ? [options] : []))
+const ask = (name, input, options) => orca.plugin.request(name, input === undefined ? {} : JSON.parse(JSON.stringify(input)), ...(options ? [options] : []))
+/** Orca lets a plugin's panels make 120 calls per 10 s; past that it refuses the call before it
+ *  runs (`rate_limited`, nothing done, so a like is safe to ask again): wait and ask again. */
+async function request(name, input, options) {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await ask(name, input, options)
+    } catch (e) {
+      if (e?.code !== 'rate_limited' || tries >= 8) throw e
+      await new Promise((r) => setTimeout(r, 1500))
+    }
+  }
+}
 const why = (e) => e?.message || 'Something went wrong.'
 
 const emptyFeed = () => ({ posts: [], hasMore: false, newCount: 0, loadedAt: 0, loading: false, loadingMore: false, error: null, errorFrom: null, checkedAt: 0, loaded: false })
@@ -287,6 +299,14 @@ function dropBlob(key) {
   }
 }
 
+/** One piece every PIECE_GAP_MS over all the videos loading at once (two videos share the pace). */
+let nextPieceAt = 0
+async function pacePiece() {
+  const at = Math.max(Date.now(), nextPieceAt)
+  nextPieceAt = at + PIECE_GAP_MS
+  if (at > Date.now()) await new Promise((r) => setTimeout(r, at - Date.now()))
+}
+
 /** The video as a blob: URL (one download and one read per video, whoever asks). */
 function loadVideo(v) {
   const kept = takeBlob(v.key)
@@ -315,21 +335,9 @@ function loadVideo(v) {
       l.loaded = l.total = meta.size
       l.pieces = meta.pieces
       const parts = []
-      let last = 0
       for (let i = 0; i < meta.pieces; i++) {
-        const wait = last + PIECE_GAP_MS - Date.now()
-        if (wait > 0) await new Promise((r) => setTimeout(r, wait))
-        // Over Orca's message limit anyway (other requests at the same time): wait and ask again.
-        for (let tries = 0; ; tries++) {
-          last = Date.now()
-          try {
-            parts.push(bytesOf((await request('video.piece', { name: meta.name, index: i })).data))
-            break
-          } catch (e) {
-            if (e?.code !== 'rate_limited' || tries >= 10) throw e
-            await new Promise((r) => setTimeout(r, 2000))
-          }
-        }
+        await pacePiece()
+        parts.push(bytesOf((await request('video.piece', { name: meta.name, index: i })).data))
         l.got = i + 1
         showProgress(v.key)
       }
