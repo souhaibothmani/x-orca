@@ -35,7 +35,7 @@ watch: the panel never posts, replies or sends messages. The only things it chan
    2×), mute (remembered), and full size (the lightbox). Space or `k` plays and pauses the focused
    video. One video plays at a time, and a video scrolled out of view pauses. GIFs load by
    themselves once their card has been in view for a moment, then loop, muted, without controls.
-   A video that cannot play says "Cannot play: Open on X" (over 80 MB: "Too big to play here").
+   A video that cannot play says "Cannot play: Open on X" (over 200 MB: "Too big to play here").
 6. **A post**: a click on a post opens its thread above it and its replies below (X's order),
    with "Show more replies". Read only: replying is done on X.
 7. **Account**: your picture at the top left: open your profile on X, or **Sign out** (forgets the
@@ -104,10 +104,10 @@ To lower the risk of a block, the plugin asks X for as little as it can:
   near the view.
 - Videos come from `video.twimg.com` (X's public video server, no cookie and no X header sent),
   only on a click (GIFs: after a moment in view). X streams its videos (HLS); the plugin takes the
-  plain MP4 that X also lists, the highest one at or under 1.2 Mbps (480p on most posts: X's 720p
-  is about 2.2 Mbps), or the smallest when none is that small. They are kept on disk in the OS's
+  plain MP4 that X also lists, the best one (1080p when X has it) whose size for the video's length
+  fits 200 MB, or the smallest when none fits. They are kept on disk in the OS's
   cache folder (macOS `~/Library/Caches/x-orca/videos`, Linux `~/.cache/x-orca/videos`), at most
-  500 MB, the least recently played deleted first, so a second play reads nothing from X.
+  2 GB, the least recently played deleted first, so a second play reads nothing from X.
 
 ## Update (keeps your account)
 

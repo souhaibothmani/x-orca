@@ -5,18 +5,19 @@ import { test } from 'node:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { MAX_BITRATE, PIECE, createVideoCache, fileName, isVideoKey, isVideoUrl, pickVariant } from '../src/video.ts'
+import { PIECE, createVideoCache, fileName, isVideoKey, isVideoUrl, pickVariant } from '../src/video.ts'
 
 const V = 'https://video.twimg.com/ext_tw_video/7301/pu/vid/avc1/'
 const mp4 = (bitrate, size) => ({ content_type: 'video/mp4', bitrate, url: `${V}${size}/clip.mp4?tag=12` })
 
 test('variant: MP4 only, the highest at or under 1.2 Mbps, else the lowest; never the m3u8', () => {
   const hls = { content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/ext_tw_video/7301/pu/pl/clip.m3u8' }
-  assert.equal(MAX_BITRATE, 1_200_000)
-  assert.deepEqual(pickVariant([hls, mp4(2176000, '1280x720'), mp4(256000, '480x270'), mp4(832000, '640x360')]), { url: `${V}640x360/clip.mp4?tag=12`, bitrate: 832000 })
-  assert.deepEqual(pickVariant([mp4(1_200_000, 'a'), mp4(1_200_001, 'b')]).bitrate, 1_200_000)
-  assert.deepEqual(pickVariant([hls, mp4(5000000, '1920x1080'), mp4(2176000, '1280x720')]), { url: `${V}1280x720/clip.mp4?tag=12`, bitrate: 2176000 })
-  // A GIF has one MP4 with bitrate 0.
+  // The best that fits 200 MB for its length: 1080p for a normal clip, a lower one for a long video.
+  const all = [hls, mp4(10368000, '1920x1080'), mp4(2176000, '1280x720'), mp4(832000, '640x360')]
+  assert.equal(pickVariant(all, 50_000).bitrate, 10368000)
+  assert.equal(pickVariant(all).bitrate, 10368000, 'no length: the best')
+  assert.equal(pickVariant(all, 20 * 60_000).bitrate, 832000, '20 min: 1080p and 720p are too big')
+  assert.equal(pickVariant([mp4(10368000, '1920x1080')], 60 * 60_000).bitrate, 10368000, 'none fits: the smallest')
   assert.equal(pickVariant([{ content_type: 'video/mp4', bitrate: 0, url: 'https://video.twimg.com/tweet_video/G1.mp4' }]).bitrate, 0)
   assert.equal(pickVariant([hls]), null)
   assert.equal(pickVariant([{ content_type: 'video/mp4', bitrate: 1, url: 'https://evil.example/clip.mp4' }]), null)

@@ -8,12 +8,12 @@ import { mkdir, open, readdir, rename, rm, stat, utimes } from 'node:fs/promises
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-/** The MP4 picked: the highest bitrate at or under this (X's 480p is about 0.95 Mbps, 720p about 2.2). */
-export const MAX_BITRATE = 1_200_000
 /** A video bigger than this is not played here ("Open on X"). */
-export const MAX_VIDEO_BYTES = 80 * 1024 * 1024
+export const MAX_VIDEO_BYTES = 200 * 1024 * 1024
 /** The cache folder stops at this: the least recently played go first. */
-export const CACHE_MAX_BYTES = 500 * 1024 * 1024
+export const CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024
+/** Room for the MP4's own data over bitrate × length, when the size is guessed. */
+const OVERHEAD = 1.15
 /** Bytes per piece the panel reads (base64 makes it 800 KiB: under Orca's 1 MiB answer). */
 export const PIECE = 600 * 1024
 /** A download that has not finished in this time is given up. */
@@ -35,16 +35,20 @@ export function isVideoUrl(url: unknown): url is string {
 
 /**
  * The MP4 to play from X's `video_info.variants`: only video/mp4 on video.twimg.com (never the
- * m3u8 stream); the highest bitrate at or under MAX_BITRATE, else the lowest one. Null when none.
+ * m3u8 stream); the highest bitrate whose size fits MAX_VIDEO_BYTES for `durationMs`, else the
+ * lowest one. Null when none.
  */
-export function pickVariant(variants: unknown): Variant | null {
+export function pickVariant(variants: unknown, durationMs: unknown = 0): Variant | null {
   if (!Array.isArray(variants)) return null
   const mp4 = variants
     .filter((v) => v && v.content_type === 'video/mp4' && isVideoUrl(v.url))
     .map((v) => ({ url: String(v.url), bitrate: Number.isFinite(Number(v.bitrate)) ? Number(v.bitrate) : 0 }))
   if (!mp4.length) return null
-  const under = mp4.filter((v) => v.bitrate <= MAX_BITRATE).sort((a, b) => b.bitrate - a.bitrate)
-  return under[0] ?? mp4.sort((a, b) => a.bitrate - b.bitrate)[0]
+  // The best (X's 1080p) that fits MAX_VIDEO_BYTES for this length; with no length, the best.
+  const ms = Number(durationMs) > 0 ? Number(durationMs) : 0
+  const fits = (v: Variant) => !ms || (v.bitrate * ms * OVERHEAD) / 8000 <= MAX_VIDEO_BYTES
+  const best = mp4.filter(fits).sort((a, b) => b.bitrate - a.bitrate)
+  return best[0] ?? mp4.sort((a, b) => a.bitrate - b.bitrate)[0]
 }
 
 /** A cache key the panel may send: the media id and the variant's bitrate (from parse.ts). */

@@ -75,7 +75,7 @@ export function toMedia(list: Raw): Media[] {
     const kind = m.type === 'video' ? 'video' : m.type === 'animated_gif' ? 'gif' : 'photo'
     const w = num(m.original_info?.width) || num(m.sizes?.large?.w) || 1
     const h = num(m.original_info?.height) || num(m.sizes?.large?.h) || 1
-    const variant = kind === 'photo' ? null : pickVariant(m.video_info?.variants)
+    const variant = kind === 'photo' ? null : pickVariant(m.video_info?.variants, m.video_info?.duration_millis)
     const id = s(m.id_str)
     const video = variant && id && /^[0-9]{1,25}$/.test(id) ? { key: `${id}-${Math.max(0, Math.floor(variant.bitrate))}`, url: variant.url } : null
     out.push({ kind, thumb: sized(src, 'small'), full: sized(src, 'medium'), width: w, height: h, alt: s(m.ext_alt_text), durationMs: num(m.video_info?.duration_millis) || null, video })
