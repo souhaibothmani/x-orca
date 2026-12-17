@@ -7,7 +7,7 @@ import { USER_AGENT, endpoints } from './endpoints.ts'
 import type { Call } from './endpoints.ts'
 import { browserLogin, clearOldProfiles, findBrowser } from './login.ts'
 import type { Browser, LoginOptions } from './login.ts'
-import { openInOrca } from './notify.ts'
+import { focusedWorktree, openInOrca } from './notify.ts'
 import { PIECE, createVideoCache, isVideoKey, isVideoUrl } from './video.ts'
 import type { CacheOptions } from './video.ts'
 import { parseTimeline, toMe } from './parse.ts'
@@ -715,7 +715,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   serve('link.orca', async (input) => {
     if (typeof input.url !== 'string') throw fail('invalid_params', 'Not a web address.')
     try {
-      await openInOrca(input.url)
+      await openInOrca(input.url, undefined, await focusedWorktree(() => orca.host.call('workspace.readContext')))
     } catch (error) {
       throw fail('unavailable', (error as Error).message)
     }
